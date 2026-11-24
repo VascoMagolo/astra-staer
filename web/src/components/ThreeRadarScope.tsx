@@ -16,8 +16,8 @@ export default function ThreeRadarScope({ aircraft }: Props): JSX.Element {
   useEffect(() => {
     if (!mountRef.current) return;
 
-    const width = mountRef.current.clientWidth;
-    const height = mountRef.current.clientHeight;
+    const width = mountRef.current.clientWidth || window.innerWidth;
+    const height = mountRef.current.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x0b0f19, 0.003);
@@ -25,9 +25,9 @@ export default function ThreeRadarScope({ aircraft }: Props): JSX.Element {
     const camera = new THREE.PerspectiveCamera(55, width / height, 1, 2000);
     camera.position.set(0, 160, 220);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     mountRef.current.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -65,31 +65,45 @@ export default function ThreeRadarScope({ aircraft }: Props): JSX.Element {
       if (!mountRef.current) return;
       const w = mountRef.current.clientWidth;
       const h = mountRef.current.clientHeight;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      if (w > 0 && h > 0) {
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
     };
     window.addEventListener('resize', handleResize);
 
     return () => {
       cancelAnimationFrame(reqId);
       window.removeEventListener('resize', handleResize);
-      renderer.dispose();
-      if (mountRef.current) mountRef.current.innerHTML = '';
+      try {
+        renderer.dispose();
+      } catch (_) {}
+      if (mountRef.current) {
+        mountRef.current.innerHTML = '';
+      }
     };
   }, []);
 
-  // Atualização das aeronaves no espaço 3D (ENU)
+  // Atualização das aeronaves no espaço 3D (ENU) com validação de coordenadas
   useEffect(() => {
     const group = aircraftGroupRef.current;
     group.clear();
 
-    aircraft.forEach((ac) => {
-      if (ac.lat === null || ac.lon === null) return;
+    (aircraft || []).forEach((ac) => {
+      if (
+        !ac ||
+        typeof ac.lat !== 'number' ||
+        typeof ac.lon !== 'number' ||
+        isNaN(ac.lat) ||
+        isNaN(ac.lon)
+      ) {
+        return;
+      }
 
       const dx = (ac.lon - STATION_COORDINATES.lon) * 111.32 * Math.cos(STATION_COORDINATES.lat * (Math.PI / 180)) * 1.5;
       const dz = -(ac.lat - STATION_COORDINATES.lat) * 110.57 * 1.5;
-      const dy = ((ac.altitude ?? 10000) / 40000) * 40 + 5;
+      const dy = (((ac.altitude ?? 10000) || 10000) / 40000) * 40 + 5;
 
       const acMesh = new THREE.Group();
       const body = new THREE.Mesh(
@@ -106,7 +120,7 @@ export default function ThreeRadarScope({ aircraft }: Props): JSX.Element {
       acMesh.add(wings);
 
       acMesh.position.set(dx, dy, dz);
-      if (ac.track) {
+      if (typeof ac.track === 'number' && !isNaN(ac.track)) {
         acMesh.rotation.y = -ac.track * (Math.PI / 180);
       }
 
@@ -114,5 +128,20 @@ export default function ThreeRadarScope({ aircraft }: Props): JSX.Element {
     });
   }, [aircraft]);
 
-  return <div ref={mountRef} style={{ width: '100%', height: '100%', backgroundColor: '#0b0f19' }} />;
+  return (
+    <div
+      ref={mountRef}
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        width: '100%',
+        height: '100%',
+        zIndex: 1,
+        backgroundColor: '#0b0f19'
+      }}
+    />
+  );
 }

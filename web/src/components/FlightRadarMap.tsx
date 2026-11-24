@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { AircraftTelemetry } from '../../../shared/types';
 import { STATION_COORDINATES } from '../../../shared/radioMath';
 
@@ -14,10 +15,18 @@ export default function FlightRadarMap({ aircraft, selectedHex, onSelectAircraft
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<{ [hex: string]: L.Marker }>({});
 
+  // 1. Inicialização segura do Leaflet (tolerante a React 18 StrictMode e re-renders)
   useEffect(() => {
-    if (!mapContainerRef.current || mapRef.current) return;
+    if (!mapContainerRef.current) return;
+    if (mapRef.current) return;
 
-    // Inicialização do mapa mundial Leaflet com CartoDB Dark Matter
+    // Se o elemento DOM já tinha um mapa Leaflet acoplado, limpa o _leaflet_id
+    // @ts-ignore
+    if (mapContainerRef.current._leaflet_id) {
+      // @ts-ignore
+      delete mapContainerRef.current._leaflet_id;
+    }
+
     const map = L.map(mapContainerRef.current, {
       center: [STATION_COORDINATES.lat, STATION_COORDINATES.lon],
       zoom: 9,
@@ -25,7 +34,7 @@ export default function FlightRadarMap({ aircraft, selectedHex, onSelectAircraft
       attributionControl: false
     });
 
-    // Cartografia Escura de Radar sem Chave de API (Esri World Dark Gray Base + Reference)
+    // Cartografia Escura Esri World Dark Gray (Sem marca de água, sem chave)
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 16,
       attribution: 'Esri, HERE, Garmin, &copy; OpenStreetMap contributors'
@@ -64,30 +73,62 @@ export default function FlightRadarMap({ aircraft, selectedHex, onSelectAircraft
 
     mapRef.current = map;
 
+    // Forçar recálculo de dimensões do mapa após montagem
+    const timer = setTimeout(() => {
+      try {
+        map.invalidateSize();
+      } catch (_) {}
+    }, 150);
+
     return () => {
-      map.remove();
+      clearTimeout(timer);
+      Object.values(markersRef.current).forEach((marker) => {
+        try { marker.remove(); } catch (_) {}
+      });
+      markersRef.current = {};
+
+      try {
+        map.remove();
+      } catch (_) {}
       mapRef.current = null;
+
+      if (mapContainerRef.current) {
+        // @ts-ignore
+        delete mapContainerRef.current._leaflet_id;
+      }
     };
   }, []);
 
-  // Atualização reativa de marcadores de aeronaves
+  // 2. Atualização reativa de marcadores com validação rigorosa de coordenadas
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     const currentHexes = new Set<string>();
 
-    aircraft.forEach((ac) => {
-      if (ac.lat === null || ac.lon === null) return;
+    (aircraft || []).forEach((ac) => {
+      // VALIDAÇÃO CRÍTICA: ignora se lat/lon forem null, undefined, NaN ou não-numéricos
+      if (
+        !ac ||
+        !ac.hex ||
+        typeof ac.lat !== 'number' ||
+        typeof ac.lon !== 'number' ||
+        isNaN(ac.lat) ||
+        isNaN(ac.lon)
+      ) {
+        return;
+      }
+
       currentHexes.add(ac.hex);
 
       const isSelected = ac.hex === selectedHex;
-      const rot = ac.track ?? 0;
+      const rot = typeof ac.track === 'number' && !isNaN(ac.track) ? ac.track : 0;
+      const alt = typeof ac.altitude === 'number' && !isNaN(ac.altitude) ? ac.altitude : 0;
       const color = isSelected
         ? '#f59e0b'
-        : (ac.altitude ?? 0) < 10000
+        : alt < 10000
         ? '#22c55e'
-        : (ac.altitude ?? 0) < 25000
+        : alt < 25000
         ? '#06b6d4'
         : '#3b82f6';
 
@@ -96,8 +137,8 @@ export default function FlightRadarMap({ aircraft, selectedHex, onSelectAircraft
           <svg width="28" height="28" viewBox="0 0 24 24" fill="${color}" style="filter: drop-shadow(0 2px 4px rgba(0,0,0,0.8)); cursor: pointer;">
             <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
           </svg>
-          <div style="transform: rotate(-${rot}deg); background: rgba(15,23,42,0.85); color: #fff; font-size: 8px; font-weight:700; padding:1px 3px; border-radius:3px; margin-top:2px;">
-            ${ac.callsign || ac.hex}
+          <div style="transform: rotate(-${rot}deg); background: rgba(15,23,42,0.85); color: #fff; font-size: 8px; font-weight:700; padding:1px 3px; border-radius:3px; margin-top:2px; white-space:nowrap;">
+            ${ac.callsign || ac.hex.toUpperCase()}
           </div>
         </div>
       `;
@@ -109,24 +150,45 @@ export default function FlightRadarMap({ aircraft, selectedHex, onSelectAircraft
         iconAnchor: [14, 14]
       });
 
-      if (markersRef.current[ac.hex]) {
-        markersRef.current[ac.hex].setLatLng([ac.lat, ac.lon]);
-        markersRef.current[ac.hex].setIcon(customIcon);
-      } else {
-        const marker = L.marker([ac.lat, ac.lon], { icon: customIcon }).addTo(map);
-        marker.on('click', () => onSelectAircraft(ac.hex));
-        markersRef.current[ac.hex] = marker;
+      try {
+        if (markersRef.current[ac.hex]) {
+          markersRef.current[ac.hex].setLatLng([ac.lat, ac.lon]);
+          markersRef.current[ac.hex].setIcon(customIcon);
+        } else {
+          const marker = L.marker([ac.lat, ac.lon], { icon: customIcon }).addTo(map);
+          marker.on('click', () => onSelectAircraft(ac.hex));
+          markersRef.current[ac.hex] = marker;
+        }
+      } catch (err) {
+        console.warn('Erro ao atualizar marcador:', ac.hex, err);
       }
     });
 
     // Remove aeronaves que saíram de alcance
     Object.keys(markersRef.current).forEach((hex) => {
       if (!currentHexes.has(hex)) {
-        markersRef.current[hex].remove();
+        try {
+          markersRef.current[hex].remove();
+        } catch (_) {}
         delete markersRef.current[hex];
       }
     });
   }, [aircraft, selectedHex, onSelectAircraft]);
 
-  return <div ref={mapContainerRef} style={{ width: '100%', height: '100%' }} />;
+  return (
+    <div
+      ref={mapContainerRef}
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        width: '100%',
+        height: '100%',
+        zIndex: 1,
+        backgroundColor: '#090c15'
+      }}
+    />
+  );
 }

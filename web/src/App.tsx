@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { AircraftTelemetry, FilterParams } from '../../shared/types';
 import { staerApi } from '../../shared/api';
 import FlightRadarMap from './components/FlightRadarMap';
@@ -15,6 +15,8 @@ export default function App(): JSX.Element {
 
   // Polling em tempo real da telemetria a cada 2.5 segundos
   useEffect(() => {
+    let isMounted = true;
+
     const fetchTelemetry = async () => {
       try {
         const filters: FilterParams = {};
@@ -22,19 +24,31 @@ export default function App(): JSX.Element {
         if (altitudeFilter === 'high') filters.min_alt = 10000;
 
         const res = await staerApi.getLiveTraffic(filters);
-        setAircraft(res.aircraft || []);
-        setIsLive(true);
+        if (isMounted) {
+          setAircraft(res && Array.isArray(res.aircraft) ? res.aircraft : []);
+          setIsLive(true);
+        }
       } catch (err) {
-        setIsLive(false);
+        if (isMounted) {
+          setIsLive(false);
+        }
       }
     };
 
     fetchTelemetry();
     const interval = setInterval(fetchTelemetry, 2500);
-    return () => clearInterval(interval);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
   }, [altitudeFilter]);
 
-  const filteredAircraft = aircraft.filter((ac) => {
+  const handleSelectAircraft = useCallback((hex: string) => {
+    setSelectedHex(hex);
+  }, []);
+
+  const filteredAircraft = (aircraft || []).filter((ac) => {
+    if (!ac || !ac.hex) return false;
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (ac.callsign && ac.callsign.toLowerCase().includes(q)) || ac.hex.toLowerCase().includes(q);
@@ -167,7 +181,7 @@ export default function App(): JSX.Element {
         <FlightRadarMap
           aircraft={filteredAircraft}
           selectedHex={selectedHex}
-          onSelectAircraft={(hex) => setSelectedHex(hex)}
+          onSelectAircraft={handleSelectAircraft}
         />
       ) : (
         <ThreeRadarScope aircraft={filteredAircraft} />
@@ -177,7 +191,7 @@ export default function App(): JSX.Element {
       {selectedHex && (
         <FlightDrawer
           hex={selectedHex}
-          aircraft={aircraft.find((a) => a.hex === selectedHex)}
+          aircraft={aircraft.find((a) => a && a.hex === selectedHex)}
           onClose={() => setSelectedHex(null)}
         />
       )}
