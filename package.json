@@ -1,0 +1,20 @@
+{
+  "name": "staer-monorepo",
+  "version": "2.0.0",
+  "private": true,
+  "description": "STAER — Sistema de Telemetria Modo S (SSR)",
+  "scripts": {
+    "build": "npm --prefix web install && npm --prefix web run build && npm --prefix worker install",
+    "deploy": "npx wrangler deploy",
+    "web:dev": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build",
+    "worker:dev": "npm --prefix worker run dev",
+    "worker:deploy": "npm --prefix worker run deploy"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0"
+  },
+  "devDependencies": {
+    "wrangler": "^3.114.17"
+  }
+}
