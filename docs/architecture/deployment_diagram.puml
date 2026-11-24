@@ -1,0 +1,121 @@
+@startuml deployment_diagram
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 11
+skinparam roundCorner 8
+skinparam arrowColor #2C3E50
+skinparam arrowThickness 1.2
+
+skinparam node {
+    BackgroundColor #FDFEFE
+    BorderColor #34495E
+    FontColor #17202A
+}
+
+skinparam artifact {
+    BackgroundColor #EAEDED
+    BorderColor #7F8C8D
+    FontColor #2C3E50
+}
+
+' ========================================================
+' NÓS DE IMPLANTAÇÃO (DEPLOYMENT NODES)
+' ========================================================
+
+node "Estação Terrestre SSR (DEE / ISEP)" as node_dee <<Hardware / Estação>> {
+    node "SDR Receiver (1090 MHz)" as node_sdr {
+        artifact "dump1090 Engine" as art_dump
+        artifact "aircraft.json" as art_air_json
+        artifact "receiver.json" as art_rec_json
+    }
+}
+
+node "Servidor / Host Local (Desenvolvimento ou Docker Engine)" as node_host <<Computador / Servidor>> {
+    
+    node "Docker Compose Environment / Python 3.14 Runtime" as node_docker {
+        
+        node "Contentor: staer-backend" as cont_backend <<Docker>> {
+            artifact "FastAPI REST Server (Port 8000)" as art_fastapi
+            artifact "Async Ingestion Daemon & Circuit Breaker" as art_ingestor
+            artifact "Radio Propagation Analysis & Matplotlib" as art_radio
+            artifact "WebSocket Broadcaster (60 FPS Telemetry)" as art_ws
+        }
+        
+        node "Contentor: staer-frontend-3d" as cont_frontend <<Docker / Static>> {
+            artifact "Three.js 3D Flight & Radar Visualizer" as art_threejs
+            artifact "MapLibre GL / Leaflet Web UI" as art_webui
+            artifact "Local MBTiles Cache Server" as art_mbtiles
+        }
+        
+        node "Contentor: staer-database (Opcional Prod)" as cont_db <<Docker>> {
+            artifact "PostgreSQL 16 + TimescaleDB + PostGIS" as art_pg
+        }
+        
+        node "Armazenamento em Disco Local" as node_disk <<Filesystem>> {
+            artifact "staer_radar.db (SQLite WAL Mode)" as art_sqlite
+            artifact "traffic_snapshot.json (Replay)" as art_replay_file
+            artifact "portugal.mbtiles (Offline Tiles)" as art_offline_tiles
+        }
+    }
+}
+
+node "Cloudflare Edge Network (100% Gratuito - Zero Cartão)" as node_cf <<Cloud Serverless>> {
+    artifact "Cloudflare Worker (Cron 1 min & Edge Cache)" as art_worker
+    artifact "Cloudflare Pages (Hospedagem Web Estática)" as art_pages
+}
+
+node "Supabase Cloud Platform (100% Gratuito - Zero Cartão)" as node_supa <<Managed Cloud>> {
+    artifact "PostgreSQL 15 + PostGIS Database" as art_supa_db
+    artifact "Tabela Snapshots (JSONB - Substitui R2)" as art_supa_snap
+}
+
+node "Dispositivos Cliente do Utilizador" as node_clients <<Client Devices>> {
+    node "Desktop PC / Laptop" as node_pc {
+        artifact "Navegador Web (React + TypeScript)\nWebGL 2.0, Leaflet & Three.js" as art_browser
+    }
+    node "Smartphone Android" as node_phone {
+        artifact "App Móvel Android APK (React Native / Expo)\ncom.staer.flightradar" as art_andro_app
+        artifact "Receptor GPS Interno (expo-location)" as art_gps
+    }
+}
+
+cloud "APIs e Serviços de Apoio Externos" as node_apis <<Cloud Services>> {
+    artifact "adsbdb.com (Rotas / ICAO Metadata)" as api_adsb
+    artifact "Planespotters.net (Fotografias Aeronaves)" as api_planespotters
+    artifact "AviationWeather.gov (METAR/TAF)" as api_metar
+    artifact "OpenFreeMap / OSM (Tiles de Mapa Grátis)" as api_osm
+}
+
+' ========================================================
+' LIGAÇÕES DE REDE E PROTOCOLOS
+' ========================================================
+art_dump ..> art_air_json : atualiza periodicamente
+art_dump ..> art_rec_json : expõe
+
+art_ingestor -- art_air_json : HTTP GET (Port 80/8080)
+art_ingestor --> art_sqlite : SQLite Native C API (WAL)
+art_ingestor ..> art_pg : asyncpg / TCP 5432
+
+art_fastapi --> art_sqlite : Leitura Concorrente
+art_fastapi --> art_pg : Consultas Analíticas
+art_radio --> art_sqlite : Extração de Amostras para Setores
+
+art_browser -- art_fastapi : HTTP/JSON (Port 8000)
+art_browser -- art_ws : WebSocket WSS (Port 8000)
+art_browser ..> api_osm : HTTPS Tile Fetch
+art_andro_app -- art_fastapi : REST API
+art_andro_app ..> art_gps : Android Location API
+
+art_fastapi --> api_adsb : HTTPS JSON (Cache-Aside)
+art_fastapi --> api_planespotters : HTTPS JSON (Cache-Aside)
+art_fastapi --> api_metar : HTTPS JSON
+
+art_worker -- art_air_json : HTTPS GET (Cron 1 min)
+art_worker --> art_supa_snap : Persiste Snapshots JSONB
+art_worker --> art_supa_db : Upsert Posições & Hex
+
+art_browser ..> art_pages : Fallback Nuvem
+art_browser ..> art_worker : Fallback Edge API
+
+@enduml

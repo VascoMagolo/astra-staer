@@ -1,0 +1,57 @@
+@startuml ssd_01_live_traffic
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+skinparam roundCorner 8
+skinparam sequenceArrowThickness 1.2
+skinparam sequenceLifeLineBorderColor #2C3E50
+skinparam sequenceLifeLineBackgroundColor #EBF5FB
+skinparam sequenceGroupBackgroundColor #F8F9F9
+skinparam sequenceGroupBorderColor #7F8C8D
+
+actor "Observador" as Obs
+participant ":Sistema (STAER)" as Sys
+
+autonumber
+
+== Inicialização da Visualização (UC01) ==
+Obs -> Sys : abrirMapa(modo="online" | "local")
+activate Sys
+Sys --> Obs : configMapa(coordenadasAntena, aneisAlcance, mapaBaseConfig)
+deactivate Sys
+
+== Ciclo de Telemetria em Tempo Real (UC01) ==
+loop Enquanto separador estiver ativo (a cada 5 segundos)
+    Obs -> Sys : obterTráfego(filtrosAtivos)
+    activate Sys
+    Sys --> Obs : tráfego(listaAeronaves, idadeDados, timestamp)
+    deactivate Sys
+    
+    note over Obs
+        Cliente interpola suavemente as posições
+        (heading, altitude, velocidade) a 60 FPS
+    end note
+end
+
+== Filtragem Dinâmica de Aeronaves (UC02) ==
+opt Observador define ou altera filtros
+    Obs -> Sys : obterTráfego(filtros: {altitude, aeroporto, companhia, rssiMin, bbox})
+    activate Sys
+    Sys --> Obs : tráfegoFiltrado(aeronavesFiltradas, totalCorrespondente)
+    deactivate Sys
+end
+
+== Consulta de Detalhe Enriquecido (UC03) ==
+opt Observador seleciona uma aeronave específica
+    Obs -> Sys : obterDetalhe(hex="48455B")
+    activate Sys
+    note over Sys
+        Processamento interno com cache-aside
+        e enriquecimento multi-API (UC12)
+    end note
+    Sys --> Obs : detalheAeronave(matrícula, modelo, companhia, rota, fotoUrl, fotógrafo, metarOrigemDestino, históricoPosições)
+    deactivate Sys
+end
+
+@enduml

@@ -1,0 +1,47 @@
+@startuml ssd_03_radio_coverage
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+skinparam roundCorner 8
+skinparam sequenceArrowThickness 1.2
+skinparam sequenceLifeLineBorderColor #2C3E50
+skinparam sequenceLifeLineBackgroundColor #EBF5FB
+skinparam sequenceGroupBackgroundColor #F8F9F9
+skinparam sequenceGroupBorderColor #7F8C8D
+
+actor "Analista de Rádio" as Analyst
+participant ":Sistema (STAER)" as Sys
+
+autonumber
+
+== 1. Sincronização e Preparação de Dados (UC09) ==
+Analyst -> Sys : importarSnapshots(periodoInicio, periodoFim, fonte="rx_dee")
+activate Sys
+Sys --> Analyst : resumoImportacao(numSnapshotsImportados, totalPosicoesValidas, posicoesDescartadas)
+deactivate Sys
+
+== 2. Processamento e Cálculo Eletromagnético (UC08) ==
+Analyst -> Sys : calcularCobertura(parametros: {tamanhoSetor=10°, bandasAltitude=[0-3000, 3000-10000, >10000], minAmostras=30})
+activate Sys
+
+note over Sys
+  O Sistema processa:
+  - Distância oblíqua 3D (Slant Range)
+  - Azimute e elevação
+  - Potência normalizada P_norm = RSSI + 20*log10(d)
+  - Modelo teórico FSPL (1090 MHz)
+  - Atenuação relativa ΔL por setor (P90)
+  - Identificação de perdas por elementos construtivos
+end note
+
+Sys --> Analyst : dadosCobertura(tabelaSetores, zonasCegasIdentificadas, metricasIncerteza)
+deactivate Sys
+
+== 3. Exportação de Evidências para o Relatório Curricular ==
+Analyst -> Sys : exportarFiguras(formato="SVG" | "PNG" | "PDF", tipos=["polar_alcance", "polar_atenuacao", "rssi_vs_distancia"])
+activate Sys
+Sys --> Analyst : ficheirosGraficosGerados(caminhosFicheiros)
+deactivate Sys
+
+@enduml

@@ -1,0 +1,46 @@
+@startuml ssd_04_offline_demo
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+skinparam roundCorner 8
+skinparam sequenceArrowThickness 1.2
+skinparam sequenceLifeLineBorderColor #2C3E50
+skinparam sequenceLifeLineBackgroundColor #EBF5FB
+skinparam sequenceGroupBackgroundColor #F8F9F9
+skinparam sequenceGroupBorderColor #7F8C8D
+
+actor "Apresentador" as Pres
+actor "Observador / Docente" as Obs
+participant ":Sistema (STAER)" as Sys
+
+autonumber
+
+== Preparação da Demonstração 100% Offline (UC10) ==
+Pres -> Sys : iniciarReplay(ficheiro="traffic_snapshot.json", velocidade=1.0, modoOffline=true)
+activate Sys
+note over Sys
+  Carrega base SQLite local e tiles MBTiles locais.
+  Desativa todos os pedidos externos de rede.
+end note
+Sys --> Pres : replayPronto(duracaoTotal, totalAeronaves, antenaConfigLocal)
+deactivate Sys
+
+== Execução da Visualização sem Dependência de Rede ==
+Obs -> Sys : abrirMapa(modo="local")
+activate Sys
+Sys --> Obs : renderizarInterface(mapaOffline, anéisAlcance, painelControlo)
+deactivate Sys
+
+loop Durante a Sessão de Avaliação
+    Sys -> Obs : emitirTelemetriaReplay(dadosPassoTempoAtual)
+    note over Obs
+      Demonstração interativa:
+      - Rotação e animação 3D / 2D
+      - Seleção de aviões
+      - Filtros de altitude e aproximação
+      Tudo com latência zero e sem Internet.
+    end note
+end
+
+@enduml

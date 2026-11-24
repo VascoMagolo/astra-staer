@@ -1,0 +1,64 @@
+@startuml sd_02_enrichment
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+skinparam roundCorner 8
+skinparam sequenceArrowThickness 1.2
+skinparam sequenceLifeLineBorderColor #2C3E50
+skinparam sequenceLifeLineBackgroundColor #EBF5FB
+
+actor "Cliente" as Client
+participant "FastAPI Router\n(/api/aircraft/{hex})" as Router
+participant "EnrichmentService" as EnrichSvc
+participant "RepositorioCache\n(SQLite / D1)" as RepoCache
+participant "adsbdb.com API" as AdsbApi
+participant "Planespotters API" as PhotoApi
+participant "AviationWeather API" as MetarApi
+
+autonumber
+
+Client -> Router : GET /api/aircraft/495208 (hex TAP A320)
+activate Router
+
+Router -> EnrichSvc : get_aircraft_details(hex="495208", callsign="TAP123")
+activate EnrichSvc
+
+EnrichSvc -> RepoCache : find_by_hex("495208")
+activate RepoCache
+RepoCache --> EnrichSvc : registoEmCache (pode ter dados parciais ou nulo)
+deactivate RepoCache
+
+alt [Dados de Rota ou Tipo em falta na Cache]
+    EnrichSvc -> AdsbApi : GET /v0/callsign/TAP123 (com Rate Limiter)
+    activate AdsbApi
+    AdsbApi --> EnrichSvc : 200 OK { origin: "LPPR", destination: "LPPT", aircraft_type: "A320" }
+    deactivate AdsbApi
+end
+
+alt [Fotografia em falta na Cache]
+    EnrichSvc -> PhotoApi : GET /pub/photos/hex/495208
+    activate PhotoApi
+    PhotoApi --> EnrichSvc : 200 OK { photos: [ { thumbnail_large, photographer } ] }
+    deactivate PhotoApi
+end
+
+alt [Aeroporto conhecido e METAR em falta]
+    EnrichSvc -> MetarApi : GET /api/data/metar?ids=LPPR,LPPT&format=json
+    activate MetarApi
+    MetarApi --> EnrichSvc : 200 OK [ METAR LPPR, METAR LPPT ]
+    deactivate MetarApi
+end
+
+EnrichSvc -> RepoCache : save_enrichment_cache(hex, metadadosCompletos)
+activate RepoCache
+RepoCache --> EnrichSvc : ok
+deactivate RepoCache
+
+EnrichSvc --> Router : AircraftDetailDTO(hex, matricula, modelo, operador, rota, foto, metar)
+deactivate EnrichSvc
+
+Router --> Client : 200 OK (Payload JSON Enriquecido)
+deactivate Router
+
+@enduml

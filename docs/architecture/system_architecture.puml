@@ -1,0 +1,150 @@
+@startuml system_architecture
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 11
+skinparam roundCorner 8
+skinparam componentStyle uml2
+skinparam arrowColor #2C3E50
+skinparam arrowThickness 1.2
+
+skinparam package {
+    BackgroundColor #F8F9FA
+    BorderColor #BDC3C7
+    FontColor #1A5276
+    FontStyle bold
+}
+
+skinparam component {
+    BackgroundColor #FFFFFF
+    BorderColor #34495E
+    FontColor #2C3E50
+}
+
+skinparam database {
+    BackgroundColor #EBF5FB
+    BorderColor #2980B9
+    FontColor #1B4F72
+}
+
+' ========================================================
+' CLIENT LAYER (APRESENTAÇÃO)
+' ========================================================
+package "Camada de Apresentação & Visualização (Client Layer)" as pkg_client {
+    component "Website SPA (React + TypeScript)\n[web/]" as comp_web {
+        component "Leaflet / CartoDB Dark Matter\n(Mapa Real do Mundo 2D)" as comp_map2d
+        component "Motor Three.js\n(Visualização 3D, Radar & Rastos)" as comp_threejs
+        component "Painel de Filtros & Telemetria" as comp_ui_ctrl
+    }
+    
+    component "App Móvel Android APK\n(React Native + TypeScript) [mobile/]" as comp_android {
+        component "React Native Maps\n(Cartografia Noturna)" as comp_andro_map
+        component "Sensor GPS do Telemóvel (US05)\n(expo-location)" as comp_andro_gps
+    }
+
+    component "Modelos & Math Partilhados\n(TypeScript: shared/)" as comp_shared
+}
+
+' ========================================================
+' BACKEND & MOTOR DE PROCESSAMENTO (LOCAL CORE & DOCKER)
+' ========================================================
+package "Plataforma de Backend (Python 3.14 & Docker Ecosystem)" as pkg_backend {
+
+    package "Serviços da Aplicação (FastAPI / Uvicorn)" as pkg_api {
+        component "API REST & OpenAPI\n(/api/live-traffic, /api/aircraft)" as comp_rest
+        component "Streaming WebSocket / SSE\n(60 FPS Telemetria & 3D Sync)" as comp_ws
+        component "Servidor Estático & MBTiles Proxy" as comp_static
+    }
+
+    package "Motor de Ingestão Resiliente" as pkg_ingest {
+        component "Dump1090 Poller\n(Async HTTP Ingestor)" as comp_poller
+        component "Circuit Breaker &\nExponential Backoff" as comp_breaker
+        component "Motor de Replay 100% Offline\n(Simulador Standalone)" as comp_replay
+    }
+
+    package "Módulo de Enriquecimento Multi-Fonte" as pkg_enrich {
+        component "Enrichment Service\n(Cache-Aside Orchestrator)" as comp_enrich_svc
+        component "Rate Limiter & Quota Guard" as comp_ratelimit
+    }
+
+    package "Motor de Análise Rádio-Elétrica" as pkg_radio {
+        component "Calculador Geodésico 3D\n(Haversine, Slant Range, Azimute)" as comp_geom
+        component "Modelo Eletromagnético FSPL\n(1090 MHz & Atenuação Construtiva)" as comp_fspl
+        component "Gerador de Polares & Setores\n(Matplotlib / NumPy)" as comp_polar
+    }
+
+    package "Camada de Repositório & Persistência Dual" as pkg_repo {
+        interface "AircraftRepositoryInterface" as iface_repo
+        component "SqliteRepository\n(WAL Mode - Standalone Zero-Dep)" as repo_sqlite
+        component "PostgresRepository\n(TimescaleDB + PostGIS - Escala)" as repo_pg
+    }
+}
+
+' ========================================================
+' PERSISTÊNCIA DE DADOS
+' ========================================================
+package "Camada de Base de Dados" as pkg_db {
+    database "SQLite 3 (WAL)\nstaer_radar.db\n[Zero Config / Demo]" as db_sqlite
+    database "PostgreSQL 16 + PostGIS\nTimescaleDB Telemetry Hypertable\n[Docker / Produção]" as db_postgres
+}
+
+' ========================================================
+' CAMADA CLOUD & EDGE DE ALTA DISPONIBILIDADE (SEM CARTÃO)
+' ========================================================
+package "Camada Cloudflare (Hospedagem & Edge - Zero Cartão)" as pkg_cloud {
+    component "Cloudflare Worker\n(Edge Cache & Cron 1min)" as cf_worker
+    component "Cloudflare Pages\n(React Web SPA)" as cf_pages
+}
+
+package "Nuvem Gerida Supabase (Zero Cartão)" as pkg_supabase {
+    database "Supabase PostgreSQL\n(Posições, Metadados & Snapshots JSONB)" as db_supa
+}
+
+' ========================================================
+' FONTES DE DADOS E APIS EXTERNAS
+' ========================================================
+cloud "Fontes Externas & APIs de Apoio" as pkg_ext {
+    component "Estação Modo S DEE (ISEP)\n(dump1090 JSON: aircraft & receiver)" as ext_dump1090
+    component "adsbdb.com API\n(Rotas, Companhias & Modelos)" as ext_adsbdb
+    component "Planespotters.net API\n(Fotografias de Aeronaves)" as ext_planespotters
+    component "AviationWeather.gov\n(METAR/TAF Aeroportos)" as ext_metar
+    component "OpenSky Network / OurAirports\n(Base ICAO & Aeródromos)" as ext_opensky
+    component "OpenFreeMap / OSM CDN\n(Tiles Vetoriais & Raster)" as ext_tiles
+}
+
+' ========================================================
+' INTERLIGAÇÕES E FLUXO DE DADOS
+' ========================================================
+comp_map2d --> comp_rest : HTTP GET
+comp_threejs --> comp_ws : WebSocket Feed 3D
+comp_map2d ..> ext_tiles : Tiles Cartografia
+comp_andro_map --> comp_rest : JSON Telemetria
+
+comp_poller --> comp_breaker : Inspeciona Estado
+comp_breaker --> ext_dump1090 : GET /aircraft.json (2-5s)
+comp_replay ..> pkg_ingest : Injeta Snapshots em Offline
+
+comp_poller --> iface_repo : Grava Posições & Hex
+comp_rest --> iface_repo : Consulta Tráfego & Filtros
+comp_enrich_svc --> iface_repo : Cache Hits/Writes
+
+comp_enrich_svc --> comp_ratelimit
+comp_ratelimit --> ext_adsbdb : Rota & Tipo
+comp_ratelimit --> ext_planespotters : Fotos
+comp_ratelimit --> ext_metar : Boletins Meteorológicos
+comp_ratelimit --> ext_opensky : Base ICAO
+
+iface_repo <|.. repo_sqlite
+iface_repo <|.. repo_pg
+
+repo_sqlite --> db_sqlite : SQL Local
+repo_pg --> db_postgres : TimescaleDB Hypertable
+
+comp_polar --> comp_geom : Distância/Azimute
+comp_polar --> comp_fspl : Perdas Eletromagnéticas
+comp_polar --> iface_repo : Extrai Amostras Setor
+
+cf_worker --> ext_dump1090 : Cron 1min
+cf_worker --> db_supa : Snapshots JSONB & Posições
+
+@enduml

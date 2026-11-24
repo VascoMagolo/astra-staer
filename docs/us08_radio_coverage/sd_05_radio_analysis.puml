@@ -1,0 +1,75 @@
+@startuml sd_05_radio_analysis
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+skinparam roundCorner 8
+skinparam sequenceArrowThickness 1.2
+skinparam sequenceLifeLineBorderColor #2C3E50
+skinparam sequenceLifeLineBackgroundColor #EBF5FB
+
+actor "Analista de Rádio" as Analyst
+participant "CoverageAnalysisController" as Ctrl
+participant "AircraftRepository" as Repo
+participant "GeodesicCalculator" as Geo
+participant "FsplElectromagneticModel" as Fspl
+participant "SectorAggregator" as Agg
+participant "MatplotlibChartGenerator" as Plotter
+
+autonumber
+
+Analyst -> Ctrl : executar_analise(inicio, fim, setor_deg=10, min_amostras=30)
+activate Ctrl
+
+Ctrl -> Repo : get_positions_by_period(inicio, fim, source="rx_dee")
+activate Repo
+Repo --> Ctrl : listaPosicoesHistoricas (lat, lon, alt, rssi, hex)
+deactivate Repo
+
+Ctrl -> Geo : processar_geometria(listaPosicoes, coordsAntenaDEE)
+activate Geo
+note over Geo
+  Para cada posição:
+  1. Distância Haversine (grande círculo)
+  2. Distância Oblíqua 3D (Slant Range)
+  3. Azimute (0-360°) e Ângulo de Elevação
+  4. Potência Normalizada P_norm = RSSI + 20*log10(d_km)
+end note
+Geo --> Ctrl : posicoesComMetricasEspaciais
+deactivate Geo
+
+Ctrl -> Agg : agregar_por_setores(posicoesComMetricasEspaciais, bandasAltitude)
+activate Agg
+note over Agg
+  - Divide o espaço em 36 setores (10° cada)
+  - Calcula alcance máximo empírico
+  - Calcula P90 de P_norm
+  - Determina setor de referência desobstruído
+  - Calcula atenuação relativa ΔL = P90_ref - P90_setor
+end note
+Agg --> Ctrl : tabelaSetoresEstatisticos
+deactivate Agg
+
+Ctrl -> Fspl : calcular_perdas_construtivas(tabelaSetores)
+activate Fspl
+note over Fspl
+  Compara RSSI teórico (FSPL a 1090 MHz)
+  com sinal medido.
+  Identifica atenuação de betão armado (18-28 dB)
+  ou vidro duplo térmico (25-35 dB).
+end note
+Fspl --> Ctrl : relatorioZonasCegasEPerdas
+deactivate Fspl
+
+Ctrl -> Plotter : gerar_graficos(tabelaSetores, relatorioZonasCegas)
+activate Plotter
+Plotter -> Plotter : render_diagrama_polar_alcance()
+Plotter -> Plotter : render_diagrama_polar_atenuacao_delta_l()
+Plotter -> Plotter : render_rssi_vs_distancia_com_fspl()
+Plotter --> Ctrl : ficheirosGraficos [polar_alcance.svg, delta_l.svg, fspl_fit.svg]
+deactivate Plotter
+
+Ctrl --> Analyst : ResultadoAnaliseDTO(tabela, graficos, conclusoesObstaculos)
+deactivate Ctrl
+
+@enduml

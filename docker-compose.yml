@@ -1,0 +1,88 @@
+services:
+  staer-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: staer-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - APP_ENV=production
+      - DUMP1090_URL=https://ads-b.jcboliveira.xyz/dump1090/data/aircraft.json
+      - DUMP1090_RECEIVER_URL=https://ads-b.jcboliveira.xyz/dump1090/data/receiver.json
+      - STATION_LAT=41.1785
+      - STATION_LON=-8.6080
+      - STATION_ALT_M=150.0
+      - DB_TYPE=postgres # Alterne para 'sqlite' para modo autónomo
+      - DATABASE_URL=postgresql://staer:staer_telemetry_2026@staer-database:5432/staer_radar
+      - SQLITE_PATH=/app/data/staer_radar.db
+      - REDIS_URL=redis://staer-cache:6379/0
+      - POLLING_INTERVAL_SEC=2.0
+    volumes:
+      - ./data:/app/data
+      - ./docs:/app/docs
+    depends_on:
+      staer-database:
+        condition: service_healthy
+      staer-cache:
+        condition: service_healthy
+    networks:
+      - staer-net
+
+  staer-frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: staer-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - staer-backend
+    networks:
+      - staer-net
+
+  staer-database:
+    image: timescale/timescaledb-ha:pg16
+    container_name: staer-database
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=staer
+      - POSTGRES_PASSWORD=staer_telemetry_2026
+      - POSTGRES_DB=staer_radar
+    ports:
+      - "5432:5432"
+    volumes:
+      - staer_pgdata:/var/lib/postgresql/data
+      - ./data/schema.sql:/docker-entrypoint-initdb.d/init_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U staer -d staer_radar"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - staer-net
+
+  staer-cache:
+    image: redis:7-alpine
+    container_name: staer-cache
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --save 60 1 --loglevel warning
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - staer-net
+
+volumes:
+  staer_pgdata:
+    driver: local
+
+networks:
+  staer-net:
+    driver: bridge

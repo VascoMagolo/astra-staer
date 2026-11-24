@@ -1,0 +1,182 @@
+@startuml domain_model
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 11
+skinparam roundCorner 8
+skinparam classAttributeIconSize 0
+skinparam arrowColor #2C3E50
+skinparam arrowThickness 1.2
+
+skinparam class {
+    BackgroundColor #FDFEFE
+    BorderColor #2C3E50
+    HeaderBackgroundColor #EAEDED
+    FontColor #17202A
+    FontSize 12
+    FontStyle bold
+}
+
+' ========================================================
+' CLASSES CONCEPTUAIS (MODELO DE DOMÍNIO - LARMAN)
+' ========================================================
+
+class "Aeronave" as Aircraft {
+  + hex : String [1] {id, 24 bits ICAO}
+  + matrícula : String [0..1]
+  + tipo : String [0..1]
+  + fabricante : String [0..1]
+  + primeira_vez_vista : DateTime [1]
+  + última_vez_vista : DateTime [1]
+}
+
+class "Posição" as Position {
+  + instante : DateTime [1]
+  + latitude : Float [0..1]
+  + longitude : Float [0..1]
+  + altitude_barométrica : Integer [0..1]
+  + altitude_geométrica : Integer [0..1]
+  + velocidade : Float [0..1]
+  + rumo : Float [0..1]
+  + taxa_vertical : Integer [0..1]
+  + squawk : String [0..1]
+  + rssi : Float [0..1] {dBFS}
+  + idade_da_posição : Float [1]
+  -- Valores derivados face ao Recetor --
+  / distância_oblíqua : Float {km, calculada}
+  / azimute : Float {graus, calculado}
+  / elevação : Float {graus, calculada}
+  / potência_normalizada : Float {dB, calculada}
+}
+
+class "Snapshot" as Snapshot {
+  + instante : DateTime [1]
+  + número_aeronaves : Integer [1]
+}
+
+class "Fonte de Dados" as DataSource {
+  + nome : String [1]
+  + tipo : String [1] {própria, comunitária}
+  + termos_uso : String [1]
+}
+
+class "Recetor" as Receiver {
+  + latitude : Float [1]
+  + longitude : Float [1]
+  + altitude : Float [1]
+  + ganho : Float [0..1] {dB}
+  + modelo : String [0..1] {ex: RTL-SDR / dump1090}
+}
+
+class "Voo" as Flight {
+  + callsign : String [1]
+  + origem_informação : String [1] {API, inferido}
+}
+
+class "Companhia" as Airline {
+  + nome : String [1]
+  + código_ICAO : String [0..1]
+  + código_IATA : String [0..1]
+}
+
+class "Aeroporto" as Airport {
+  + código_ICAO : String [1]
+  + código_IATA : String [0..1]
+  + nome : String [1]
+  + latitude : Float [1]
+  + longitude : Float [1]
+}
+
+class "Meteorologia" as Weather {
+  + instante : DateTime [1]
+  + texto_METAR : String [1]
+}
+
+class "Fotografia" as Photo {
+  + url : String [1]
+  + fotógrafo : String [1]
+  + fonte : String [1]
+}
+
+class "Filtro" as Filter {
+  + altitude_mínima : Integer [0..1]
+  + altitude_máxima : Integer [0..1]
+  + rssi_mínimo : Float [0..1]
+  + área_delimitadora : BoundingBox [0..1]
+  + estado : String [0..1] {em voo, no solo}
+}
+
+class "Gravação" as Recording {
+  + início : DateTime [1]
+  + fim : DateTime [1]
+  + número_snapshots : Integer [1]
+}
+
+class "Análise de Cobertura" as CoverageAnalysis {
+  + período : TimeInterval [1]
+  + tamanho_setor : Float [1] {ex: 5° a 10°}
+  + bandas_altitude : List<AltitudeBand> [1]
+  + mínimo_amostras : Integer [1]
+  + data_execução : DateTime [1]
+}
+
+class "Setor de Cobertura" as CoverageSector {
+  + azimute_inicial : Float [1] {0..360°}
+  + azimute_final : Float [1] {0..360°}
+  + banda_altitude : String [1]
+  + número_amostras : Integer [1]
+  + alcance_máximo : Float [1] {km / NM}
+  + P90_potência_normalizada : Float [1] {dB}
+  + atenuação_relativa_ΔL : Float [1] {dB}
+}
+
+class "Alerta de Emergência" as EmergencyAlert {
+  + tipo : String [1] {7500: Ilícita, 7600: Falha Rádio, 7700: Geral}
+  + instante : DateTime [1]
+}
+
+' ========================================================
+' GENERALIZAÇÃO / ESPECIALIZAÇÃO
+' ========================================================
+Receiver --|> DataSource : <<especialização>>\n(Fonte própria DEE)
+
+' ========================================================
+' ASSOCIAÇÕES E MULTIPLICIDADES
+' ========================================================
+Aircraft "1" -- "0..*" Position : tem >
+Snapshot "1" *-- "1..*" Position : contém >
+Snapshot "*" -- "1" DataSource : obtido de >
+
+Aircraft "1" -- "0..*" Flight : realiza >
+Flight "*" --> "0..1" Airline : operado por >
+Flight "*" --> "0..1" Airport : tem origem em >
+Flight "*" --> "0..1" Airport : tem destino em >
+
+Aircraft "1" -- "0..*" Photo : possui >
+Airport "1" -- "0..*" Weather : reporta >
+
+Recording "1" *-- "1..*" Snapshot : agrupa >
+CoverageAnalysis "*" --> "1" Recording : utiliza >
+CoverageAnalysis "*" --> "1" Receiver : referencia-se a >
+CoverageAnalysis "1" *-- "1..*" CoverageSector : produz >
+
+EmergencyAlert "*" --> "1" Position : baseia-se em >
+
+Filter "*" --> "0..1" Airport : restringe por >
+Filter "*" --> "0..1" Airline : restringe por >
+
+note bottom of Position
+  <b>Regra de Domínio:</b>
+  Cada posição pertence a exatamente um snapshot e fonte.
+  Apenas posições obtidas de <i>Receiver (DEE)</i>
+  são elegíveis para Análise de Cobertura Rádio e atenuação.
+end note
+
+note top of Aircraft
+  <b>Identificação Única:</b>
+  O código hexadecimal ICAO (24 bits) identifica
+  uniquamente a aeronave física.
+  Códigos com '~' são identificadores locais/não-ICAO.
+end note
+
+@enduml

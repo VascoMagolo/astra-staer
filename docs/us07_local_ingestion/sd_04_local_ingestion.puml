@@ -1,0 +1,67 @@
+@startuml sd_04_local_ingestion
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+skinparam roundCorner 8
+skinparam sequenceArrowThickness 1.2
+skinparam sequenceLifeLineBorderColor #2C3E50
+skinparam sequenceLifeLineBackgroundColor #EBF5FB
+
+participant "IngestionDaemon\n(Task Async Python)" as Daemon
+participant "CircuitBreaker\n(pybreaker)" as Breaker
+participant "Dump1090Client" as Client
+participant "Estação DEE\n(dump1090)" as Source
+participant "SqliteAircraftRepository\n(WAL Mode)" as Repo
+
+autonumber
+
+loop A cada 2 segundos
+    Daemon -> Breaker : call(Client.fetch_aircraft)
+    activate Breaker
+    
+    alt [Estado do Circuito: FECHADO (Normal)]
+        Breaker -> Client : fetch_aircraft()
+        activate Client
+        Client -> Source : GET /dump1090/data/aircraft.json
+        activate Source
+        
+        alt [Resposta 200 OK]
+            Source --> Client : JSON { now, messages, aircraft: [...] }
+            Client --> Breaker : raw_aircraft_list
+            Breaker --> Daemon : raw_aircraft_list
+            
+            Daemon -> Daemon : validar_e_filtrar(campos obrigatórios, hex)
+            Daemon -> Daemon : calcular_metricas_antena(lat, lon, alt)
+            
+            Daemon -> Repo : bulk_upsert_positions(posicoesValidadas)
+            activate Repo
+            note over Repo
+              Executa BEGIN IMMEDIATE TRANSACTION
+              em WAL mode sem bloquear leituras da API
+            end note
+            Repo --> Daemon : totalInseridos
+            deactivate Repo
+            
+        else [Erro HTTP 500 / Timeout]
+            Source --> Client : Erro / Timeout
+            Client --> Breaker : HTTPError / TimeoutException
+            Breaker -> Breaker : incrementar_contador_falhas()
+            Breaker --> Daemon : Exceção capturada
+            Daemon -> Daemon : log_aviso_falha()
+        end
+        deactivate Source
+        deactivate Client
+        
+    else [Estado do Circuito: ABERTO (Proteção da Fonte)]
+        note over Breaker
+          Evita sobrecarregar o servidor do docente.
+          Aguarda tempo de cooldown (30s) com jitter.
+        end note
+        Breaker --> Daemon : CircuitBreakerOpenException
+        Daemon -> Daemon : sleep_backoff()
+    end
+    deactivate Breaker
+end
+
+@enduml

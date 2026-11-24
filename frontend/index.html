@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STAER — Radar de Telemetria Modo S</title>
+
+    <!-- Fonte Satoshi & Inter / Fallbacks -->
+    <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap">
+
+    <!-- Leaflet.js para Cartografia Real do Mundo -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- Three.js e OrbitControls para Visualização 3D -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <style>
+        :root {
+            --font-sans: 'Satoshi', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --bg-canvas: #090c15;
+            --surface-glass: rgba(13, 17, 28, 0.82);
+            --surface-glass-hover: rgba(22, 29, 46, 0.88);
+            --surface-card: rgba(20, 26, 42, 0.7);
+            --border-subtle: rgba(255, 255, 255, 0.08);
+            --border-focus: rgba(255, 255, 255, 0.18);
+            --text-primary: #f4f4f6;
+            --text-secondary: #9da3ae;
+            --text-tertiary: #6b7280;
+            --accent-primary: #38bdf8;
+            --accent-muted: rgba(56, 189, 248, 0.15);
+            --radius-sm: 6px;
+            --radius-md: 10px;
+            --radius-lg: 14px;
+            --radius-full: 9999px;
+            --shadow-float: 0 4px 20px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.2);
+            --shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-subtle);
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: var(--font-sans);
+            background-color: var(--bg-canvas);
+            color: var(--text-primary);
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+            letter-spacing: -0.015em;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Contentores dos Modos */
+        #map-view, #three-view {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+        #map-view { z-index: 1; }
+        #three-view { z-index: 2; display: none; background-color: var(--bg-canvas); }
+
+        /* Topbar Sóbria (56px de altura, Linear/Apple Glass) */
+        .topbar {
+            position: absolute;
+            top: 14px;
+            left: 14px;
+            right: 14px;
+            height: 52px;
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: var(--surface-glass);
+            backdrop-filter: blur(16px) saturate(110%);
+            -webkit-backdrop-filter: blur(16px) saturate(110%);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-lg);
+            padding: 0 16px;
+            box-shadow: var(--shadow-float);
+            pointer-events: auto;
+        }
+
+        .brand-group {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .brand-title {
+            font-size: 0.95rem;
+            font-weight: 700;
+            letter-spacing: -0.025em;
+            color: var(--text-primary);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.72rem;
+            font-weight: 500;
+            color: var(--text-secondary);
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border-subtle);
+            padding: 3px 8px;
+            border-radius: var(--radius-full);
+            letter-spacing: 0.01em;
+        }
+
+        .status-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background-color: #22c55e;
+            box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
+        }
+        .status-dot.stale {
+            background-color: #eab308;
+            box-shadow: 0 0 6px rgba(234, 179, 8, 0.6);
+        }
+
+        .station-label {
+            font-size: 0.78rem;
+            color: var(--text-tertiary);
+            font-weight: 400;
+        }
+
+        /* Pesquisa e Segmented Control */
+        .actions-group {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .search-container {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+
+        .search-icon-svg {
+            position: absolute;
+            left: 10px;
+            width: 14px;
+            height: 14px;
+            color: var(--text-tertiary);
+            pointer-events: none;
+        }
+
+        .search-input {
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-primary);
+            font-family: inherit;
+            font-size: 0.82rem;
+            height: 32px;
+            width: 210px;
+            padding: 0 12px 0 32px;
+            border-radius: var(--radius-md);
+            outline: none;
+            transition: width 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, background 0.2s ease;
+        }
+        .search-input::placeholder {
+            color: var(--text-tertiary);
+        }
+        .search-input:focus {
+            width: 260px;
+            background: rgba(255, 255, 255, 0.07);
+            border-color: var(--border-focus);
+        }
+
+        /* Segmented Control (Linear Style) */
+        .segmented-control {
+            display: flex;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-md);
+            padding: 2px;
+            gap: 2px;
+        }
+
+        .segment-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-secondary);
+            font-family: inherit;
+            font-size: 0.78rem;
+            font-weight: 500;
+            padding: 4px 12px;
+            height: 28px;
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .segment-btn:hover {
+            color: var(--text-primary);
+        }
+        .segment-btn.active {
+            background: rgba(255, 255, 255, 0.1);
+            color: var(--text-primary);
+            font-weight: 600;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+        }
+
+        /* Painel Lateral de Detalhes de Voo (Sóbrio, Sem Ruído) */
+        .flight-drawer {
+            position: absolute;
+            top: 76px;
+            left: 14px;
+            width: 350px;
+            max-height: calc(100vh - 96px);
+            z-index: 1000;
+            background: var(--surface-glass);
+            backdrop-filter: blur(20px) saturate(110%);
+            -webkit-backdrop-filter: blur(20px) saturate(110%);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-lg);
+            box-shadow: var(--shadow-modal);
+            display: none;
+            flex-direction: column;
+            overflow-y: auto;
+            pointer-events: auto;
+            animation: drawerFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        @keyframes drawerFadeIn {
+            from { opacity: 0; transform: translateY(-8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .drawer-photo-wrap {
+            position: relative;
+            width: 100%;
+            height: 160px;
+            background-color: #0c101d;
+            border-bottom: 1px solid var(--border-subtle);
+            border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+            overflow: hidden;
+        }
+        .drawer-photo-wrap img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .drawer-photo-credit {
+            position: absolute;
+            bottom: 6px;
+            left: 8px;
+            font-size: 0.65rem;
+            color: rgba(255, 255, 255, 0.7);
+            background: rgba(0, 0, 0, 0.6);
+            padding: 2px 6px;
+            border-radius: var(--radius-sm);
+        }
+        .drawer-close-btn {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            border: none;
+            background: rgba(0, 0, 0, 0.55);
+            color: #fff;
+            font-size: 0.85rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.15s ease;
+        }
+        .drawer-close-btn:hover {
+            background: rgba(0, 0, 0, 0.85);
+        }
+
+        .drawer-content {
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .flight-id-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+        }
+        .flight-callsign {
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: var(--text-primary);
+            letter-spacing: -0.03em;
+        }
+        .flight-reg {
+            font-size: 0.82rem;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            color: var(--text-secondary);
+            font-weight: 500;
+        }
+        .flight-meta-desc {
+            font-size: 0.8rem;
+            color: var(--text-tertiary);
+            margin-top: 2px;
+        }
+
+        /* Cartão de Rota */
+        .route-card-clean {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-md);
+            padding: 12px 16px;
+        }
+        .route-airport-item {
+            display: flex;
+            flex-direction: column;
+        }
+        .route-iata {
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: var(--text-primary);
+            letter-spacing: 0.02em;
+        }
+        .route-city {
+            font-size: 0.72rem;
+            color: var(--text-tertiary);
+            margin-top: 1px;
+        }
+        .route-connector {
+            font-size: 0.75rem;
+            color: var(--text-tertiary);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        /* Grelha de Telemetria com Números Tabulares */
+        .telemetry-clean-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+        .telemetry-clean-box {
+            background: rgba(255, 255, 255, 0.025);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-sm);
+            padding: 8px 10px;
+        }
+        .telemetry-clean-box.full {
+            grid-column: span 2;
+        }
+        .telemetry-lbl {
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--text-tertiary);
+            font-weight: 500;
+        }
+        .telemetry-num {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            font-variant-numeric: tabular-nums;
+            margin-top: 2px;
+        }
+
+        /* Floating HUD Inferior */
+        .bottom-hud-pill {
+            position: absolute;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 1000;
+            height: 38px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            background: var(--surface-glass);
+            backdrop-filter: blur(16px) saturate(110%);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-full);
+            padding: 0 16px;
+            box-shadow: var(--shadow-float);
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+        }
+        .hud-divider {
+            width: 1px;
+            height: 14px;
+            background-color: var(--border-subtle);
+        }
+        .filter-chip-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-secondary);
+            font-family: inherit;
+            font-size: 0.74rem;
+            font-weight: 500;
+            padding: 3px 8px;
+            border-radius: var(--radius-full);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .filter-chip-btn:hover {
+            color: var(--text-primary);
+        }
+        .filter-chip-btn.active {
+            background: rgba(255, 255, 255, 0.12);
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
+        /* Marcadores SVG de Avião Sutis e Precisos */
+        .plane-marker-clean {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: transform 0.3s linear;
+        }
+        .plane-svg-icon {
+            filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.7));
+            cursor: pointer;
+            transition: transform 0.15s ease;
+        }
+        .plane-svg-icon:hover {
+            transform: scale(1.15);
+        }
+        .plane-tag {
+            position: absolute;
+            bottom: -15px;
+            white-space: nowrap;
+            background: rgba(10, 14, 23, 0.85);
+            color: #d1d5db;
+            font-family: inherit;
+            font-size: 8px;
+            font-weight: 600;
+            padding: 1px 4px;
+            border-radius: 3px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            pointer-events: none;
+            letter-spacing: 0.02em;
+        }
+
+        /* Acessibilidade: prefers-reduced-motion */
+        @media (prefers-reduced-motion: reduce) {
+            .flight-drawer, .search-input, .segment-btn, .plane-marker-clean {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- TOPBAR PROFISSIONAL -->
+    <header class="topbar">
+        <div class="brand-group">
+            <div class="brand-title">
+                <span>STAER</span>
+                <div class="status-pill">
+                    <span id="live-indicator-dot" class="status-dot"></span>
+                    <span id="lbl-live-text">1090 MHz Live</span>
+                </div>
+            </div>
+            <span class="station-label">Antena DEE / ISEP (41.1785° N, -8.6080° W)</span>
+        </div>
+
+        <div class="actions-group">
+            <!-- Barra de Pesquisa Limpa -->
+            <div class="search-container">
+                <svg class="search-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input
+                    type="text"
+                    id="search-input"
+                    class="search-input"
+                    placeholder="Filtrar voo, hex, TAP..."
+                    oninput="handleSearch(this.value)"
+                    autocomplete="off"
+                />
+            </div>
+
+            <!-- Segmented Control Sóbrio -->
+            <div class="segmented-control">
+                <button id="btn-view-2d" class="segment-btn active" onclick="setViewMode('2d')">
+                    Mapa 2D
+                </button>
+                <button id="btn-view-3d" class="segment-btn" onclick="setViewMode('3d')">
+                    Radar 3D
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- CONTENTOR MAPA MUNDIAL 2D (LEAFLET + CARTO DARK MATTER) -->
+    <div id="map-view"></div>
+
+    <!-- CONTENTOR RADAR 3D THREE.JS -->
+    <div id="three-view"></div>
+
+    <!-- PAINEL LATERAL DE DETALHES DE VOO -->
+    <aside id="flight-drawer" class="flight-drawer">
+        <div class="drawer-photo-wrap">
+            <img id="drawer-photo" src="" alt="Aeronave" />
+            <button class="drawer-close-btn" onclick="closeDrawer()" aria-label="Fechar">✕</button>
+            <div id="drawer-photo-credit" class="drawer-photo-credit">Planespotters.net</div>
+        </div>
+
+        <div class="drawer-content">
+            <div>
+                <div class="flight-id-header">
+                    <h2 id="drawer-callsign" class="flight-callsign">TAP1923</h2>
+                    <span id="drawer-reg" class="flight-reg">CS-TNP</span>
+                </div>
+                <div id="drawer-model" class="flight-meta-desc">Airbus A320-214 · TAP Air Portugal</div>
+            </div>
+
+            <!-- Cartão de Rota -->
+            <div class="route-card-clean">
+                <div class="route-airport-item">
+                    <span id="drawer-origin" class="route-iata">OPO</span>
+                    <span class="route-city">Porto (LPPR)</span>
+                </div>
+                <div class="route-connector">
+                    <span>─────</span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+                    </svg>
+                    <span>─────</span>
+                </div>
+                <div class="route-airport-item" style="text-align: right;">
+                    <span id="drawer-dest" class="route-iata">LIS</span>
+                    <span class="route-city">Lisboa (LPPT)</span>
+                </div>
+            </div>
+
+            <!-- Grelha de Telemetria Limpa -->
+            <div class="telemetry-clean-grid">
+                <div class="telemetry-clean-box">
+                    <div class="telemetry-lbl">Altitude</div>
+                    <div id="drawer-alt" class="telemetry-num">12,450 ft</div>
+                </div>
+                <div class="telemetry-clean-box">
+                    <div class="telemetry-lbl">Velocidade Solo</div>
+                    <div id="drawer-speed" class="telemetry-num">340 kt</div>
+                </div>
+                <div class="telemetry-clean-box">
+                    <div class="telemetry-lbl">Rumo Verdadeiro</div>
+                    <div id="drawer-track" class="telemetry-num">195°</div>
+                </div>
+                <div class="telemetry-clean-box">
+                    <div class="telemetry-lbl">Taxa Vertical</div>
+                    <div id="drawer-vrate" class="telemetry-num">-850 ft/m</div>
+                </div>
+                <div class="telemetry-clean-box">
+                    <div class="telemetry-lbl">Distância Antena</div>
+                    <div id="drawer-dist" class="telemetry-num">34.2 NM</div>
+                </div>
+                <div class="telemetry-clean-box">
+                    <div class="telemetry-lbl">Sinal RSSI</div>
+                    <div id="drawer-rssi" class="telemetry-num">-14.2 dBFS</div>
+                </div>
+                <div class="telemetry-clean-box">
+                    <div class="telemetry-lbl">Squawk SSR</div>
+                    <div id="drawer-squawk" class="telemetry-num">1000</div>
+                </div>
+                <div class="telemetry-clean-box">
+                    <div class="telemetry-lbl">Endereço ICAO</div>
+                    <div id="drawer-hex" class="telemetry-num" style="font-family: monospace;">495208</div>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- FLOATING HUD INFERIOR -->
+    <div class="bottom-hud-pill">
+        <span>Em contacto: <strong id="hud-count" style="color: var(--text-primary); font-weight: 600;">0</strong></span>
+        <div class="hud-divider"></div>
+        <button class="filter-chip-btn active" onclick="setAltitudeFilter('all', this)">Todos</button>
+        <button class="filter-chip-btn" onclick="setAltitudeFilter('low', this)">&lt; 10k ft</button>
+        <button class="filter-chip-btn" onclick="setAltitudeFilter('high', this)">&gt; 10k ft</button>
+        <div class="hud-divider"></div>
+        <button class="filter-chip-btn" onclick="centerOnAntenna()">Centrar Antena</button>
+    </div>
+
+    <script>
+        // Coordenadas da Antena Recetora DEE / ISEP
+        const STATION = {
+            lat: 41.1785,
+            lon: -8.6080,
+            alt_m: 150.0
+        };
+
+        let currentView = '2d';
+        let aircraftData = [];
+        let map, markersLayer, trailsLayer, rangeRingsLayer;
+        let selectedHex = null;
+        let altitudeFilter = 'all';
+        let searchQuery = '';
+
+        // 1. Inicialização do Mapa Mundial (Leaflet + CartoDB Dark Matter)
+        function initMap() {
+            map = L.map('map-view', {
+                center: [STATION.lat, STATION.lon],
+                zoom: 9,
+                zoomControl: false,
+                attributionControl: false
+            });
+
+            // Cartografia Escura de Radar sem Chave de API (Esri World Dark Gray Base + Reference)
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+                maxZoom: 16,
+                attribution: 'Esri, HERE, Garmin, &copy; OpenStreetMap contributors'
+            }).addTo(map);
+
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+                maxZoom: 16,
+                opacity: 0.85
+            }).addTo(map);
+
+            L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+            rangeRingsLayer = L.layerGroup().addTo(map);
+            trailsLayer = L.layerGroup().addTo(map);
+            markersLayer = L.layerGroup().addTo(map);
+
+            // Marcador da Antena DEE (Minimalista)
+            const antennaIcon = L.divIcon({
+                className: 'antenna-pin',
+                html: `<div style="background: #38bdf8; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 8px rgba(56, 189, 248, 0.4);"></div>`,
+                iconSize: [10, 10],
+                iconAnchor: [5, 5]
+            });
+            L.marker([STATION.lat, STATION.lon], { icon: antennaIcon })
+                .bindTooltip("Estação SSR DEE / ISEP", { direction: 'top', className: 'clean-tooltip' })
+                .addTo(map);
+
+            // Anéis de Alcance Rádio Subtis (25 NM, 50 NM, 100 NM)
+            const nmToMeters = 1852;
+            [25, 50, 100].forEach(nm => {
+                L.circle([STATION.lat, STATION.lon], {
+                    radius: nm * nmToMeters,
+                    color: '#38bdf8',
+                    weight: 1,
+                    dashArray: '3, 6',
+                    fill: false,
+                    opacity: 0.22
+                }).addTo(rangeRingsLayer);
+            });
+        }
+
+        // Ícone de Aeronave Sóbrio
+        function getAltitudeColor(alt) {
+            if (!alt || alt < 10000) return '#22c55e'; // Verde discreto
+            if (alt < 25000) return '#38bdf8';        // Azul sky
+            return '#a855f7';                         // Roxo
+        }
+
+        function createPlaneIcon(heading, altitude, callsign, isSelected) {
+            const rot = (heading !== null && heading !== undefined) ? heading : 0;
+            const color = isSelected ? '#f59e0b' : getAltitudeColor(altitude);
+
+            const html = `
+                <div class="plane-marker-clean" style="transform: rotate(${rot}deg);">
+                    <svg class="plane-svg-icon" width="24" height="24" viewBox="0 0 24 24" fill="${color}">
+                        <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+                    </svg>
+                    <div class="plane-tag" style="transform: rotate(-${rot}deg);">${callsign || ''}</div>
+                </div>
+            `;
+
+            return L.divIcon({
+                className: 'custom-plane-clean',
+                html: html,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12]
+            });
+        }
+
+        const planeMarkers = {};
+
+        function renderMapAircraft(list) {
+            document.getElementById('hud-count').innerText = list.length;
+            const currentHexes = new Set();
+
+            list.forEach(ac => {
+                if (!ac.lat || !ac.lon) return;
+
+                if (altitudeFilter === 'low' && ac.altitude >= 10000) return;
+                if (altitudeFilter === 'high' && ac.altitude < 10000) return;
+
+                if (searchQuery) {
+                    const q = searchQuery.toLowerCase();
+                    const matchHex = ac.hex && ac.hex.toLowerCase().includes(q);
+                    const matchCall = ac.callsign && ac.callsign.toLowerCase().includes(q);
+                    if (!matchHex && !matchCall) return;
+                }
+
+                currentHexes.add(ac.hex);
+                const isSelected = (ac.hex === selectedHex);
+                const icon = createPlaneIcon(ac.track, ac.altitude, ac.callsign, isSelected);
+
+                if (planeMarkers[ac.hex]) {
+                    planeMarkers[ac.hex].setLatLng([ac.lat, ac.lon]);
+                    planeMarkers[ac.hex].setIcon(icon);
+                } else {
+                    const m = L.marker([ac.lat, ac.lon], { icon: icon }).addTo(markersLayer);
+                    m.on('click', () => openFlightDrawer(ac.hex));
+                    planeMarkers[ac.hex] = m;
+                }
+            });
+
+            for (const hex in planeMarkers) {
+                if (!currentHexes.has(hex)) {
+                    markersLayer.removeLayer(planeMarkers[hex]);
+                    delete planeMarkers[hex];
+                }
+            }
+        }
+
+        // 2. Consulta de Detalhes e Enriquecimento
+        async function openFlightDrawer(hex) {
+            selectedHex = hex;
+            const ac = aircraftData.find(a => a.hex === hex);
+            if (!ac) return;
+
+            const drawer = document.getElementById('flight-drawer');
+            drawer.style.display = 'flex';
+
+            document.getElementById('drawer-callsign').innerText = ac.callsign || ac.hex.toUpperCase();
+            document.getElementById('drawer-hex').innerText = ac.hex.toUpperCase();
+            document.getElementById('drawer-alt').innerText = ac.altitude ? `${ac.altitude.toLocaleString()} ft` : '—';
+            document.getElementById('drawer-speed').innerText = ac.speed ? `${ac.speed} kt` : '—';
+            document.getElementById('drawer-track').innerText = ac.track ? `${ac.track}°` : '—';
+            document.getElementById('drawer-vrate').innerText = ac.vert_rate ? `${ac.vert_rate > 0 ? '+' : ''}${ac.vert_rate} ft/m` : '0 ft/m';
+            document.getElementById('drawer-rssi').innerText = ac.rssi ? `${ac.rssi} dBFS` : '—';
+            document.getElementById('drawer-squawk').innerText = ac.squawk || '—';
+            document.getElementById('drawer-dist').innerText = ac.distance_nm ? `${ac.distance_nm} NM` : '—';
+
+            const photo = document.getElementById('drawer-photo');
+            photo.src = 'https://images.unsplash.com/photo-1542296332-2e4473faf563?w=800&auto=format&fit=crop&q=80';
+
+            try {
+                const res = await fetch(`/api/aircraft/${hex}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.metadata) {
+                        const m = data.metadata;
+                        document.getElementById('drawer-reg').innerText = m.registration || '';
+                        document.getElementById('drawer-model').innerText = `${m.model || m.type_code || 'Aeronave'} · ${m.operator || 'Operador'}`;
+                    }
+                    if (data.photo && data.photo.image_url) {
+                        photo.src = data.photo.image_url;
+                        document.getElementById('drawer-photo-credit').innerText = `Foto: ${data.photo.photographer || 'Planespotters.net'}`;
+                    }
+                    if (data.trail && data.trail.length > 1) {
+                        trailsLayer.clearLayers();
+                        const latlngs = data.trail.map(t => [t.lat, t.lon]);
+                        L.polyline(latlngs, { color: '#38bdf8', weight: 2, opacity: 0.6, dashArray: '3, 6' }).addTo(trailsLayer);
+                    }
+                }
+            } catch (e) {}
+        }
+
+        function closeDrawer() {
+            document.getElementById('flight-drawer').style.display = 'none';
+            selectedHex = null;
+            trailsLayer.clearLayers();
+        }
+
+        // 3. Consumo de Telemetria
+        async function fetchTelemetry() {
+            const dot = document.getElementById('live-indicator-dot');
+            try {
+                const res = await fetch('/api/live-traffic');
+                if (res.ok) {
+                    const data = await res.json();
+                    aircraftData = data.aircraft || [];
+                    dot.className = "status-dot";
+                    document.getElementById('lbl-live-text').innerText = "1090 MHz Live";
+                    renderMapAircraft(aircraftData);
+                    if (currentView === '3d') update3DAircraft(aircraftData);
+                    return;
+                }
+            } catch (err) {
+                // Fallback para fetch direto se backend local não estiver activo
+                try {
+                    const dRes = await fetch('https://ads-b.jcboliveira.xyz/dump1090/data/aircraft.json');
+                    if (dRes.ok) {
+                        const raw = await dRes.json();
+                        aircraftData = (raw.aircraft || []).map(a => ({
+                            hex: a.hex,
+                            callsign: a.flight ? a.flight.trim() : null,
+                            lat: a.lat,
+                            lon: a.lon,
+                            altitude: a.altitude,
+                            speed: a.speed,
+                            track: a.track,
+                            vert_rate: a.vert_rate,
+                            squawk: a.squawk,
+                            rssi: a.rssi
+                        }));
+                        dot.className = "status-dot";
+                        renderMapAircraft(aircraftData);
+                        if (currentView === '3d') update3DAircraft(aircraftData);
+                        return;
+                    }
+                } catch (e) {
+                    dot.className = "status-dot stale";
+                    document.getElementById('lbl-live-text').innerText = "Offline";
+                }
+            }
+        }
+
+        // 4. Radar 3D Three.js Refinado
+        let scene3D, camera3D, renderer3D, controls3D, sweepBeam;
+        const meshes3D = {};
+
+        function init3D() {
+            const el = document.getElementById('three-view');
+            scene3D = new THREE.Scene();
+            scene3D.fog = new THREE.FogExp2(0x090c15, 0.003);
+
+            camera3D = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1, 2000);
+            camera3D.position.set(0, 150, 210);
+
+            renderer3D = new THREE.WebGLRenderer({ antialias: true });
+            renderer3D.setSize(window.innerWidth, window.innerHeight);
+            renderer3D.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            el.appendChild(renderer3D.domElement);
+
+            controls3D = new THREE.OrbitControls(camera3D, renderer3D.domElement);
+            controls3D.enableDamping = true;
+            controls3D.maxPolarAngle = Math.PI / 2 - 0.02;
+
+            scene3D.add(new THREE.AmbientLight(0xffffff, 0.6));
+            const light = new THREE.DirectionalLight(0x38bdf8, 0.8);
+            light.position.set(100, 180, 80);
+            scene3D.add(light);
+
+            const grid = new THREE.PolarGridHelper(200, 16, 8, 64, 0x1e293b, 0x0f172a);
+            scene3D.add(grid);
+
+            // Feixe de Radar Discreto
+            const beamGeo = new THREE.ConeGeometry(200, 0.15, 32, 1, false, 0, Math.PI / 8);
+            const beamMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.08, side: THREE.DoubleSide });
+            sweepBeam = new THREE.Mesh(beamGeo, beamMat);
+            sweepBeam.rotation.x = -Math.PI / 2;
+            scene3D.add(sweepBeam);
+
+            function loop() {
+                requestAnimationFrame(loop);
+                if (currentView === '3d') {
+                    sweepBeam.rotation.z -= 0.015;
+                    controls3D.update();
+                    renderer3D.render(scene3D, camera3D);
+                }
+            }
+            loop();
+        }
+
+        function update3DAircraft(list) {
+            list.forEach(ac => {
+                if (!ac.lat || !ac.lon) return;
+                const dx = (ac.lon - STATION.lon) * 111.32 * Math.cos(STATION.lat * Math.PI / 180) * 1.5;
+                const dz = -(ac.lat - STATION.lat) * 110.57 * 1.5;
+                const dy = ((ac.altitude || 10000) / 40000) * 36 + 4;
+
+                let m = meshes3D[ac.hex];
+                if (!m) {
+                    const g = new THREE.Group();
+                    const body = new THREE.Mesh(
+                        new THREE.ConeGeometry(1, 5, 8),
+                        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 })
+                    );
+                    body.rotation.x = Math.PI / 2;
+                    g.add(body);
+                    const wing = new THREE.Mesh(
+                        new THREE.BoxGeometry(7, 0.15, 1.8),
+                        new THREE.MeshStandardMaterial({ color: 0x38bdf8 })
+                    );
+                    g.add(wing);
+                    scene3D.add(g);
+                    m = g;
+                    meshes3D[ac.hex] = m;
+                }
+                m.position.set(dx, dy, dz);
+                if (ac.track) m.rotation.y = -ac.track * Math.PI / 180;
+            });
+        }
+
+        // Controlos
+        function setViewMode(mode) {
+            currentView = mode;
+            if (mode === '2d') {
+                document.getElementById('map-view').style.display = 'block';
+                document.getElementById('three-view').style.display = 'none';
+                document.getElementById('btn-view-2d').classList.add('active');
+                document.getElementById('btn-view-3d').classList.remove('active');
+                map.invalidateSize();
+            } else {
+                document.getElementById('map-view').style.display = 'none';
+                document.getElementById('three-view').style.display = 'block';
+                document.getElementById('btn-view-2d').classList.remove('active');
+                document.getElementById('btn-view-3d').classList.add('active');
+                if (!scene3D) init3D();
+            }
+        }
+
+        function handleSearch(q) {
+            searchQuery = q;
+            renderMapAircraft(aircraftData);
+        }
+
+        function setAltitudeFilter(val, el) {
+            altitudeFilter = val;
+            document.querySelectorAll('.filter-chip-btn').forEach(b => b.classList.remove('active'));
+            el.classList.add('active');
+            renderMapAircraft(aircraftData);
+        }
+
+        function centerOnAntenna() {
+            if (currentView === '2d') {
+                map.flyTo([STATION.lat, STATION.lon], 10, { duration: 1.0 });
+            } else if (controls3D) {
+                controls3D.target.set(0, 0, 0);
+                camera3D.position.set(0, 150, 210);
+            }
+        }
+
+        window.onload = () => {
+            initMap();
+            fetchTelemetry();
+            setInterval(fetchTelemetry, 2500);
+        };
+    </script>
+</body>
+</html>

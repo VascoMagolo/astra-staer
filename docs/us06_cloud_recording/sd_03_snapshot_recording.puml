@@ -1,0 +1,52 @@
+@startuml sd_03_snapshot_recording
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+skinparam roundCorner 8
+skinparam sequenceArrowThickness 1.2
+skinparam sequenceLifeLineBorderColor #2C3E50
+skinparam sequenceLifeLineBackgroundColor #EBF5FB
+
+participant "Cron Trigger (1 min)\nou Async Scheduler" as Cron
+participant "SnapshotRecorderService" as Recorder
+participant "Estação DEE (dump1090)" as DumpSource
+participant "Supabase Snapshots (JSONB)\nou Armazenamento Local" as Storage
+participant "Log / Monitorização" as Logger
+
+autonumber
+
+Cron -> Recorder : disparar_gravacao_minuto()
+activate Recorder
+
+Recorder -> DumpSource : HTTP GET /data/aircraft.json (timeout 5s)
+activate DumpSource
+
+alt [Conexão bem sucedida]
+    DumpSource --> Recorder : 200 OK (JSON bruto válido)
+    deactivate DumpSource
+    
+    Recorder -> Recorder : gerar_chave_temporal(YYYY/MM/DD/HH-mm.json)
+    Recorder -> Storage : PUT /snapshots/2026/11/24/09-30.json
+    activate Storage
+    
+    alt [Escrita no Armazenamento OK]
+        Storage --> Recorder : 200 OK (Gravado com sucesso)
+        Recorder -> Logger : info("Snapshot gravado: 48 aeronaves.")
+    else [Falha na escrita]
+        Storage --> Recorder : 500 Error
+        Recorder -> Recorder : retry_com_backoff(tentativa=1)
+        Recorder -> Logger : warn("Retry de escrita de snapshot efetuado.")
+    end
+    deactivate Storage
+
+else [Timeout ou Erro 5xx no Recetor]
+    DumpSource --> Recorder : Falha de rede / Timeout
+    deactivate DumpSource
+    Recorder -> Logger : error("Recetor inacessível no instante T. Lacuna registada.")
+end
+
+Recorder --> Cron : ciclo_concluido()
+deactivate Recorder
+
+@enduml

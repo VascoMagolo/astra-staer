@@ -1,0 +1,37 @@
+@startuml ssd_02_record_snapshot
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+skinparam roundCorner 8
+skinparam sequenceArrowThickness 1.2
+skinparam sequenceLifeLineBorderColor #2C3E50
+skinparam sequenceLifeLineBackgroundColor #EBF5FB
+skinparam sequenceGroupBackgroundColor #F8F9F9
+skinparam sequenceGroupBorderColor #7F8C8D
+
+actor "Temporizador\n(Cron Trigger / Poller)" as Timer
+participant ":Sistema (STAER)" as Sys
+
+autonumber
+
+== Disparo Periódico de Gravação (UC06 / UC07) ==
+Timer -> Sys : gravarSnapshot()
+activate Sys
+
+note over Sys
+  O Sistema contacta o recetor dump1090
+  e valida a integridade do payload
+end note
+
+alt [Sucesso na obtenção do dump1090]
+    Sys --> Timer : confirmacao(snapshotId, timestampUTC, totalAeronavesGravadas)
+else [Falha na fonte (timeout ou recetor indisponível)]
+    Sys --> Timer : erroRegistado("Recetor offline. Backoff exponencial ativado.")
+else [Falha de persistência no armazenamento Supabase/DB]
+    Sys --> Timer : erroRegistado("Tentativa de retry falhou; lacuna registada em log.")
+end
+
+deactivate Sys
+
+@enduml

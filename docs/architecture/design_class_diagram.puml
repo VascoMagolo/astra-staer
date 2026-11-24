@@ -1,0 +1,206 @@
+@startuml design_class_diagram
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 11
+skinparam roundCorner 8
+skinparam classAttributeIconSize 0
+skinparam arrowColor #2C3E50
+skinparam arrowThickness 1.2
+
+skinparam class {
+    BackgroundColor #FDFEFE
+    BorderColor #2C3E50
+    HeaderBackgroundColor #EAEDED
+    FontColor #17202A
+    FontSize 11
+}
+
+skinparam interface {
+    BackgroundColor #E8F8F5
+    BorderColor #117864
+    HeaderBackgroundColor #A3E4D7
+    FontColor #0E6251
+}
+
+' ========================================================
+' DOMÍNIO E MODELOS DE DADOS (PYDANTIC / DATACLASSES)
+' ========================================================
+package "Domain Models (Pydantic / Dataclasses)" as pkg_models {
+    class Aircraft {
+        + hex: str
+        + registration: Optional[str]
+        + manufacturer: Optional[str]
+        + model: Optional[str]
+        + operator: Optional[str]
+        + callsign: Optional[str]
+        + first_seen: datetime
+        + last_seen: datetime
+    }
+
+    class AircraftPosition {
+        + id: Optional[int]
+        + hex: str
+        + timestamp: datetime
+        + lat: float
+        + lon: float
+        + altitude_baro: Optional[int]
+        + altitude_geom: Optional[int]
+        + speed: Optional[float]
+        + track: Optional[float]
+        + vertical_rate: Optional[int]
+        + squawk: Optional[str]
+        + rssi: float
+        + distance_km: Optional[float]
+        + azimuth_deg: Optional[float]
+        + elevation_deg: Optional[float]
+        + source: str
+    }
+
+    class ReceiverStation {
+        + lat: float
+        + lon: float
+        + altitude_m: float
+        + gain_db: Optional[float]
+        + description: str
+    }
+}
+
+' ========================================================
+' REPOSITÓRIOS (PERSISTÊNCIA DUAL SQLITE / POSTGRES)
+' ========================================================
+package "Repositories (Data Persistence Layer)" as pkg_repos {
+    interface AircraftRepositoryInterface {
+        + save_aircraft(aircraft: Aircraft): None
+        + bulk_insert_positions(positions: List[AircraftPosition]): int
+        + get_active_aircraft(since_seconds: int, filters: FilterParams): List[Aircraft]
+        + get_aircraft_by_hex(hex: str): Optional[Aircraft]
+        + get_positions_history(hex: str, limit: int): List[AircraftPosition]
+        + get_positions_for_analysis(start: datetime, end: datetime, source: str): List[AircraftPosition]
+    }
+
+    class SqliteAircraftRepository {
+        - db_path: Path
+        - connection_pool: SQLiteConnection
+        + __init__(db_path: str, wal_mode: bool = True)
+        + initialize_schema(): None
+    }
+
+    class PostgresAircraftRepository {
+        - connection_string: str
+        - pool: asyncpg.Pool
+        + __init__(conn_str: str)
+        + initialize_hypertable(): None
+    }
+}
+
+AircraftRepositoryInterface <|.. SqliteAircraftRepository
+AircraftRepositoryInterface <|.. PostgresAircraftRepository
+
+' ========================================================
+' INGESTÃO E PROTEÇÃO DE FONTE (CIRCUIT BREAKER)
+' ========================================================
+package "Ingestion & Fault Tolerance" as pkg_ingest {
+    class CircuitBreaker {
+        - failure_threshold: int
+        - recovery_timeout: float
+        - failure_counter: int
+        - state: CircuitState
+        + call(func: Callable, *args): Any
+        + record_success(): None
+        + record_failure(): None
+    }
+
+    class Dump1090Client {
+        - base_url: str
+        - timeout_sec: float
+        - http_client: httpx.AsyncClient
+        + fetch_aircraft(): Dict[str, Any]
+        + fetch_receiver(): ReceiverStation
+    }
+
+    class IngestionEngine {
+        - client: Dump1090Client
+        - breaker: CircuitBreaker
+        - repo: AircraftRepositoryInterface
+        - station: ReceiverStation
+        + run_loop(interval_sec: float): None
+        + process_payload(payload: dict): None
+    }
+}
+
+IngestionEngine --> Dump1090Client
+IngestionEngine --> CircuitBreaker
+IngestionEngine --> AircraftRepositoryInterface
+
+' ========================================================
+' ENRIQUECIMENTO E APIS EXTERNAS
+' ========================================================
+package "Enrichment Services (Multi-API)" as pkg_enrichment {
+    class EnrichmentService {
+        - repo: AircraftRepositoryInterface
+        - adsbdb_client: AdsbDbClient
+        - photo_client: PlanespottersClient
+        - weather_client: AviationWeatherClient
+        + enrich_aircraft(hex: str, callsign: str): AircraftEnrichedDTO
+    }
+
+    class AdsbDbClient {
+        + lookup_callsign(callsign: str): Optional[RouteInfo]
+        + lookup_aircraft(hex: str): Optional[AircraftMeta]
+    }
+
+    class PlanespottersClient {
+        + lookup_photo(hex: str): Optional[PhotoDTO]
+    }
+
+    class AviationWeatherClient {
+        + get_metar(airport_icao: str): Optional[MetarDTO]
+    }
+}
+
+EnrichmentService --> AdsbDbClient
+EnrichmentService --> PlanespottersClient
+EnrichmentService --> AviationWeatherClient
+
+' ========================================================
+' ANÁLISE RÁDIO-ELÉTRICA
+' ========================================================
+package "Radio & Electromagnetic Analysis" as pkg_radio_eng {
+    class GeodesicMath {
+        {static} + haversine_distance(lat1, lon1, lat2, lon2): float
+        {static} + slant_range(ground_dist_km, h_tx_m, h_rx_m): float
+        {static} + azimuth(lat_rx, lon_rx, lat_tx, lon_tx): float
+        {static} + elevation_angle(ground_dist_km, delta_h_km): float
+    }
+
+    class FsplModel {
+        {static} + calculate_fspl(dist_km: float, freq_mhz: float = 1090.0): float
+        {static} + expected_rssi(p_tx, g_tx, g_rx, fspl): float
+        {static} + estimate_material_loss(measured_rssi, theoretical_rssi): float
+    }
+
+    class RadioCoveragePipeline {
+        - repo: AircraftRepositoryInterface
+        - station: ReceiverStation
+        + run_analysis(params: AnalysisParams): CoverageReport
+        + export_polar_diagrams(output_dir: Path): List[Path]
+    }
+}
+
+RadioCoveragePipeline --> GeodesicMath
+RadioCoveragePipeline --> FsplModel
+
+' ========================================================
+' STREAMING E VISUALIZAÇÃO THREE.JS
+' ========================================================
+package "Streaming & Presentation" as pkg_presentation {
+    class TelemetryBroadcaster {
+        - active_connections: Set[WebSocket]
+        + connect(ws: WebSocket): None
+        + disconnect(ws: WebSocket): None
+        + broadcast_aircraft_update(data: dict): None
+    }
+}
+
+@enduml

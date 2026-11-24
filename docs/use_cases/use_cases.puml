@@ -1,0 +1,122 @@
+@startuml use_cases
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Segoe UI", Arial, sans-serif
+skinparam defaultFontSize 12
+skinparam roundCorner 10
+skinparam arrowColor #34495E
+skinparam arrowThickness 1.2
+
+skinparam actor {
+    BackgroundColor #EBF5FB
+    BorderColor #2980B9
+    FontColor #1B4F72
+    FontSize 13
+}
+
+skinparam usecase {
+    BackgroundColor #F8F9F9
+    BorderColor #5D6D7E
+    FontColor #2C3E50
+    ArrowColor #2C3E50
+}
+
+skinparam package {
+    BackgroundColor #FAFAFA
+    BorderColor #BDC3C7
+    FontColor #2C3E50
+    FontStyle bold
+}
+
+left to right direction
+
+' ========================================================
+' ATORES
+' ========================================================
+actor "Observador" as act_obs <<Humano>>
+actor "Analista de Rádio" as act_radio <<Humano>>
+actor "Apresentador" as act_pres <<Humano>>
+
+actor "Temporizador" as act_timer <<Sistema / Cron>>
+
+actor "Recetor dump1090\n(Estação DEE)" as srv_dump <<Externo>>
+actor "Serviços de\nEnriquecimento" as srv_enrich <<Externo>>
+actor "Fornecedor de Mapa\n(OpenFreeMap / MBTiles)" as srv_map <<Externo>>
+
+' ========================================================
+' FRONTEIRA DO SISTEMA: STAER
+' ========================================================
+rectangle "Sistema de Telemetria Modo S (STAER)" as sys_staer {
+
+    package "Módulo de Visualização & Interação (Site & App)" {
+        usecase "UC01: Visualizar tráfego\nem tempo real" as UC01
+        usecase "UC02: Filtrar aeronaves" as UC02
+        usecase "UC03: Consultar detalhe\nde uma aeronave" as UC03
+        usecase "UC04: Pesquisar aeronave\n(hex, callsign, matrícula)" as UC04
+        usecase "UC05: Usar a posição\ndo telemóvel como observador" as UC05
+        usecase "UC11: Receber alerta\nde emergência (7500/7600/7700)" as UC11
+    }
+
+    package "Módulo de Ingestão & Gravação" {
+        usecase "UC06: Gravar snapshots\nna cloud (Supabase)" as UC06
+        usecase "UC07: Recolher e guardar\nposições localmente" as UC07
+        usecase "UC12: Enriquecer aeronave\n(rotas, modelos, fotos, METAR)" as UC12
+    }
+
+    package "Módulo de Análise Rádio & Demonstração" {
+        usecase "UC08: Analisar cobertura rádio\n(alcance, azimute, ΔL, FSPL)" as UC08
+        usecase "UC09: Importar snapshots\ndo Supabase / arquivo" as UC09
+        usecase "UC10: Executar demonstração\noffline (Replay)" as UC10
+    }
+}
+
+' ========================================================
+' RELAÇÕES COM ATORES PRIMÁRIOS
+' ========================================================
+act_obs --> UC01
+act_obs --> UC04
+act_obs --> UC05
+
+act_radio --> UC08
+
+act_pres --> UC10
+
+act_timer --> UC06
+act_timer --> UC07
+
+' ========================================================
+' RELAÇÕES EXTEND / INCLUDE ENTRE CASOS DE USO
+' ========================================================
+UC02 .> UC01 : <<extend>>
+UC03 .> UC01 : <<extend>>
+UC04 .> UC01 : <<extend>>
+UC05 .> UC01 : <<extend>>
+UC11 .> UC01 : <<extend>>
+
+UC03 .> UC12 : <<include>>
+UC08 .> UC09 : <<include>>
+
+' ========================================================
+' LIGAÇÕES A ATORES DE APOIO / EXTERNOS
+' ========================================================
+UC01 --> srv_dump
+UC01 --> srv_map
+
+UC06 --> srv_dump
+UC07 --> srv_dump
+
+UC12 --> srv_enrich
+
+note right of UC10
+  Permite executar toda a demonstração
+  com dados gravados em ficheiro local
+  e mapas MBTiles, sem ligação à Internet.
+end note
+
+note right of UC08
+  Mapeamento de perdas construtivas
+  e diagramas polares de atenuação
+  para o relatório curricular.
+end note
+
+@enduml
