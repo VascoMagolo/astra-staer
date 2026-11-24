@@ -8,8 +8,14 @@ import { LiveTrafficResponse, AircraftEnrichedDetails, ReceiverStation, FilterPa
 export class StaerApiClient {
   private baseUrl: string;
 
-  constructor(baseUrl: string = 'http://localhost:8000') {
-    this.baseUrl = baseUrl.replace(/\/$/, '');
+  constructor(baseUrl?: string) {
+    if (baseUrl !== undefined) {
+      this.baseUrl = baseUrl.replace(/\/$/, '');
+    } else {
+      // No browser usa o próprio host relativo (Cloudflare Worker ou servidor web).
+      // Em ambientes sem window (como Node ou mobile) usa http://localhost:8000
+      this.baseUrl = typeof window !== 'undefined' ? '' : 'http://localhost:8000';
+    }
   }
 
   /**

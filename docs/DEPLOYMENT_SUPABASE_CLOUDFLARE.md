@@ -1,102 +1,137 @@
-# Guia de Alojamento e Chaves de API: Supabase & Cloudflare
-## Sistema de Telemetria Modo S (STAER) — Alojamento na Nuvem a Custo Zero
+# Guia de Alojamento e Chaves de API: Supabase & Cloudflare Workers
+## Sistema de Telemetria Modo S (STAER) — Alojamento Direto via GitHub (Zero Cartão de Crédito)
 
-Este guia detalha o processo passo a passo para alojar a infraestrutura completa do STAER na **Cloudflare** (Frontend em Pages e API de borda/cron em Workers) e no **Supabase** (PostgreSQL gerido com PostGIS), indicando exatamente que chaves de API e credenciais são necessárias.
+Este guia detalha o processo completo para alojar a infraestrutura do STAER diretamente a partir do **GitHub** para a **Cloudflare Workers** (Frontend React SPA + API REST + Cron Trigger num único Worker) e **Supabase** (Base de dados PostgreSQL 15 gerida com PostGIS).
+
+> [!IMPORTANT]
+> **Zero Custos e Zero Cartão de Crédito:**
+> - O frontend e a API são servidos conjuntamente pelo **Cloudflare Worker** através do sistema nativo de **Workers Static Assets** (sem necessidade de Cloudflare Pages).
+> - Os snapshots de telemetria a cada minuto (UC06) são gravados diretamente no **Supabase (PostgreSQL JSONB)**, eliminando a dependência do Cloudflare R2 (o qual exigiria introduzir cartão de crédito).
+> - Toda a publicação é automática via **GitHub Actions** em cada `git push`.
 
 ---
 
-## 1. Que Chaves de API são Necessárias?
+## 1. Tabela Resumo de Chaves e Credenciais Necessárias
 
-| Serviço | Chave / Credencial | Custo | Onde Obter | Para que serve no STAER? |
+| Serviço | Nome do Segredo / Variável | Custo | Onde Obter no Dashboard | Finalidade no STAER |
 | :--- | :--- | :--- | :--- | :--- |
-| **Supabase** | `SUPABASE_URL` | Gratuito | [supabase.com](https://supabase.com) $\to$ *Project Settings $\to$ API Keys* | URL da instância de PostgreSQL na nuvem. |
-| **Supabase** | `SUPABASE_PUBLISHABLE_KEY` (ou `anon`) | Gratuito | [supabase.com](https://supabase.com) $\to$ *Project Settings $\to$ API Keys* | **Chave de publicação (Publishable Key)** pública para o frontend (começa por `sbp_...`). Segura para usar no browser e app. |
-| **Supabase** | `SUPABASE_SECRET_KEY` (ou `service_role`) | Gratuito | [supabase.com](https://supabase.com) $\to$ *Project Settings $\to$ API Keys* | **Chave secreta (Secret Key)** de serviço que permite ao Worker e ao Ingestor gravar telemetria sem restrições de RLS (começa por `sbs_...`). |
-| **Cloudflare** | `CLOUDFLARE_API_TOKEN` | Gratuito | [dash.cloudflare.com](https://dash.cloudflare.com) $\to$ *My Profile $\to$ API Tokens* | Utilizado pelo `wrangler` para publicar o Worker e o Pages a partir do terminal. |
-| **Cloudflare** | Conta / Login Grátis | Gratuito | [dash.cloudflare.com](https://dash.cloudflare.com) | Publicação do Worker e Pages via terminal (`npx wrangler`). **Zero cartão de crédito necessário.** |
+| **Supabase** | `SUPABASE_URL` | Grátis | [supabase.com](https://supabase.com) $\to$ *Project Settings $\to$ API Keys* | URL do seu projeto PostgreSQL na nuvem (ex.: `https://xyz.supabase.co`). |
+| **Supabase** | `SUPABASE_PUBLISHABLE_KEY` | Grátis | [supabase.com](https://supabase.com) $\to$ *Project Settings $\to$ API Keys* | **Chave de publicação (Publishable Key)** (começa por `sbp_...`). Chave pública segura para consumo no frontend e na app móvel. |
+| **Supabase** | `SUPABASE_SECRET_KEY` | Grátis | [supabase.com](https://supabase.com) $\to$ *Project Settings $\to$ API Keys* | **Chave secreta (Secret Key)** (começa por `sbs_...`). Usada no Worker para gravar snapshots e telemetria ignorando RLS. |
+| **Cloudflare** | `CLOUDFLARE_API_TOKEN` | Grátis | [dash.cloudflare.com](https://dash.cloudflare.com) $\to$ *My Profile $\to$ API Tokens* | Token com permissão `Edit Cloudflare Workers` para o GitHub Actions publicar o código. |
+| **Cloudflare** | `CLOUDFLARE_ACCOUNT_ID` | Grátis | [dash.cloudflare.com](https://dash.cloudflare.com) $\to$ *Workers & Pages (menu lateral direito)* | ID numérico/hexadecimal da sua conta Cloudflare. |
 
-### APIs Externas que NÃO Necessitam de Chave (100% Abertas e Gratuitas):
-- **adsbdb.com API:** Rotas e modelos por *callsign* — **Sem chave**.
-- **Planespotters.net API:** Fotografias de aeronaves — **Sem chave** (requer apenas atribuição de autor).
-- **AviationWeather.gov:** Boletins METAR de aeroportos — **Sem chave**.
-- **Esri World Dark Gray Basemap:** Cartografia de radar escura — **Sem chave**.
-- **dump1090 do DEE (Professor):** `ads-b.jcboliveira.xyz` — **Sem chave**.
-
----
-
-## 2. Passo 1: Configuração da Base de Dados no Supabase
-
-1. Crie uma conta gratuita em [supabase.com](https://supabase.com) e crie um novo projeto (ex.: `staer-radar`).
-2. Escolha a região mais próxima (ex.: `Frankfurt / eu-central-1` ou `London / eu-west-2`).
-3. Quando o projeto estiver pronto, clique em **SQL Editor** no menu lateral esquerdo.
-4. Abra o ficheiro [supabase/migrations/20261124_init_staer.sql](file:///C:/Users/vasco/Documents/astra/supabase/migrations/20261124_init_staer.sql), copie todo o seu conteúdo e cole no editor do Supabase.
-5. Clique em **Run** (Executar). O script irá:
-   - Ativar as extensões `postgis` e `uuid-ossp`.
-   - Criar as tabelas `aircraft`, `positions`, `routes_cache`, `aircraft_media` e `receiver_station`.
-   - Configurar índices espaciais GiST e políticas de segurança Row Level Security (RLS).
-6. Vá a **Project Settings $\to$ API Keys** e copie:
-   - **Project URL** $\to$ `SUPABASE_URL`
-   - **Publishable Key (`sbp_...`)** $\to$ `SUPABASE_PUBLISHABLE_KEY` (chave pública para o cliente/browser)
-   - **Secret Key (`sbs_...`)** $\to$ `SUPABASE_SECRET_KEY` (chave secreta para o Worker/servidor)
+### APIs Externas (100% Abertas — Zero Chaves Necessárias):
+- **adsbdb.com:** Enriquecimento de rotas aéreas e modelos ICAO — **Sem chave**.
+- **Planespotters.net:** Fotografias reais de aeronaves — **Sem chave** (requer atribuição).
+- **AviationWeather.gov:** Boletins meteorológicos METAR dos aeroportos (LPPR, LPPT) — **Sem chave**.
+- **Esri World Dark Gray Basemap:** Cartografia militar/radar escura de alta velocidade — **Sem chave** e sem marca de água.
+- **dump1090 do DEE (Professor):** `https://ads-b.jcboliveira.xyz/dump1090/data/aircraft.json` — **Sem chave**.
 
 ---
 
-## 3. Passo 2: Alojamento do Backend e Cron no Cloudflare Workers (Zero Cartão)
+## 2. Passo 1: Inicializar o Supabase (PostgreSQL + PostGIS)
 
-O Cloudflare Worker ([worker/src/index.ts](file:///C:/Users/vasco/Documents/astra/worker/src/index.ts)) desempenha duas funções críticas:
-- **API REST na borda (`/api/live-traffic`):** Serve telemetria com cache de 2 segundos, protegendo o servidor do professor de sobrecarga.
-- **Cron Trigger de 1 minuto (UC06):** Descarrega o snapshot do dump1090 e persiste-o diretamente no **Supabase** (na tabela `snapshots` em JSONB), eliminando a necessidade do Cloudflare R2 e sem pedir cartão de crédito!
+1. Aceda a [supabase.com](https://supabase.com) e crie um novo projeto gratuito (ex.: `staer-radar`).
+2. Vá a **SQL Editor** no menu esquerdo do painel do Supabase.
+3. Abra o ficheiro de migração [supabase/migrations/20261124_init_staer.sql](file:///C:/Users/vasco/Documents/astra/supabase/migrations/20261124_init_staer.sql), copie todo o seu código SQL e cole no editor.
+4. Clique em **Run**. O script cria:
+   - Extensão `postgis` e `uuid-ossp`.
+   - Tabelas `aircraft`, `positions`, `routes_cache`, `aircraft_media`, `receiver_station` e `snapshots` (com coluna `raw_payload JSONB`).
+   - Índices espaciais GiST e políticas de leitura pública (RLS).
+5. Vá a **Project Settings $\to$ API Keys** e aponte os 3 valores:
+   - `SUPABASE_URL`
+   - `SUPABASE_PUBLISHABLE_KEY` (`sbp_...`)
+   - `SUPABASE_SECRET_KEY` (`sbs_...`)
 
-### Comandos de Publicação:
+---
+
+## 3. Passo 2: Obter as Credenciais da Cloudflare
+
+1. Aceda a [dash.cloudflare.com](https://dash.cloudflare.com).
+2. Obter o **Account ID**:
+   - Vá a **Compute (Workers & Pages)**.
+   - Na barra lateral direita, copie o **Account ID**.
+3. Obter o **API Token**:
+   - Clique no ícone do seu perfil (canto superior direito) $\to$ **My Profile** $\to$ **API Tokens**.
+   - Clique em **Create Token**.
+   - Selecione o template **Edit Cloudflare Workers** $\to$ clique em **Use template**.
+   - Em *Account Resources*, selecione a sua conta.
+   - Clique em **Continue to summary** $\to$ **Create Token**.
+   - Copie o token gerado (`CLOUDFLARE_API_TOKEN`).
+
+---
+
+## 4. Passo 3: Configurar os Segredos no GitHub (Alojamento Direto)
+
+Para que o GitHub construa e aloje o projeto automaticamente em cada `git push`:
+
+1. No seu repositório GitHub (`https://github.com/VascoMagolo/astra-staer`):
+2. Clique em **Settings** $\to$ **Secrets and variables** $\to$ **Actions**.
+3. Clique em **New repository secret** e adicione os seguintes 5 segredos:
+   - `CLOUDFLARE_API_TOKEN`: O token de API gerado no Passo 2.
+   - `CLOUDFLARE_ACCOUNT_ID`: O seu Account ID da Cloudflare.
+   - `SUPABASE_URL`: O URL do seu Supabase (`https://xyz.supabase.co`).
+   - `SUPABASE_SECRET_KEY`: A sua chave secreta do Supabase (`sbs_...`).
+   - `SUPABASE_PUBLISHABLE_KEY`: A sua chave pública do Supabase (`sbp_...`).
+
+---
+
+## 5. Passo 4: Como Funciona o Alojamento com Cloudflare Workers
+
+O STAER utiliza a funcionalidade de **Workers Static Assets** da Cloudflare:
+- [worker/wrangler.toml](file:///C:/Users/vasco/Documents/astra/worker/wrangler.toml) define:
+  ```toml
+  name = "staer-edge-worker"
+  main = "src/index.ts"
+  compatibility_date = "2024-09-01"
+
+  [assets]
+  directory = "../web/dist"
+  binding = "ASSETS"
+  not_found_handling = "single-page-application"
+
+  [triggers]
+  crons = ["* * * * *"]
+  ```
+- **Rotas de API (`/api/live-traffic`, `/api/receiver`):** O Worker processa os dados da antena do DEE em tempo real e aplica cache de 2 segundos.
+- **Frontend SPA (`/`, `/assets/*`):** O Worker entrega diretamente o website React compilado.
+- **Cron de 1 minuto:** A cada minuto, o Worker faz fetch ao dump1090 e grava o snapshot na base de dados Supabase (`snapshots`).
+
+---
+
+## 6. Passo 5: Enviar para o GitHub e Ativar o Host
+
+Basta executar no terminal:
+
 ```bash
-cd worker
+# 1. Adicionar as alterações
+git add .
 
-# 1. Instalar o CLI da Cloudflare (Wrangler)
-npm install
+# 2. Criar commit de publicação
+git commit -m "feat: unified cloudflare worker with static assets and github actions"
 
-# 2. Autenticar na Cloudflare (Apenas login de browser gratuito — SEM CARTÃO)
-npx wrangler login
-
-# 3. Configurar as credenciais secretas do Supabase no Worker
-npx wrangler secret put SUPABASE_URL
-# Cole o seu Project URL do Supabase quando solicitado
-
-npx wrangler secret put SUPABASE_SECRET_KEY
-# Cole a sua Secret Key do Supabase quando solicitado
-
-# 4. Publicar o Worker na rede global da Cloudflare
-npm run deploy
+# 3. Enviar para o GitHub
+git push origin main
 ```
 
-No final, a Cloudflare fornecerá o URL do seu Worker, por exemplo:
-`https://staer-edge-worker.<seu-subdominio>.workers.dev`
+Assim que o push terminar:
+1. Vá ao separador **Actions** no seu repositório GitHub.
+2. Verá o workflow **Deploy STAER to Cloudflare Worker** a executar:
+   - Compila o frontend React (`npm run build`).
+   - Instala as dependências do Worker.
+   - Executa `wrangler deploy` e publica tanto o Frontend como a API na Cloudflare!
+3. O Worker fica imediatamente disponível no seu domínio gratuito:
+   `https://staer-edge-worker.<seu-subdominio>.workers.dev`
 
 ---
 
-## 4. Passo 3: Alojamento do Website no Cloudflare Pages
+## 7. Integração com a Aplicação Móvel Android (APK)
 
-O website React + TypeScript compilado em `web/dist/` pode ser alojado globalmente a custo zero no Cloudflare Pages:
-
-```bash
-# 1. Garantir que a compilação de produção do React está atualizada
-cd web
-npm run build
-
-# 2. Publicar a pasta dist diretamente no Cloudflare Pages
-npx wrangler pages deploy dist --project-name=staer-flight-radar
-```
-
-A Cloudflare irá gerar imediatamente um endereço HTTPS público gratuito (ex.: `https://staer-flight-radar.pages.dev`), acessível em computadores e telemóveis em todo o mundo.
-
----
-
-## 5. Integração com a Aplicação Móvel Android (APK)
-
-Na aplicação móvel React Native ([mobile/App.tsx](file:///C:/Users/vasco/Documents/astra/mobile/App.tsx)), basta alterar a constante `API_URL` para o endereço do seu Cloudflare Worker alojado:
+No ficheiro [mobile/App.tsx](file:///C:/Users/vasco/Documents/astra/mobile/App.tsx), basta atualizar o URL base da API para o endereço do Worker na Cloudflare:
 
 ```typescript
-// mobile/App.tsx
 const API_URL = 'https://staer-edge-worker.<seu-subdominio>.workers.dev';
 ```
 
-Desta forma, tanto o website na Cloudflare Pages como o APK instalado no telemóvel Android comunicam com a mesma infraestrutura na nuvem 24/7 com alta disponibilidade e zero custos.
+Desta forma, o website e o APK comunicam em tempo real com o mesmo Worker na borda da Cloudflare e gravam na mesma base de dados Supabase.

@@ -2,6 +2,12 @@ name = "staer-edge-worker"
 main = "src/index.ts"
 compatibility_date = "2024-09-01"
 
+# Servir o Frontend Web React SPA diretamente através do Worker (sem Cloudflare Pages)
+[assets]
+directory = "../web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
 # Agendador Cron: Executa a cada 1 minuto para persistir snapshots no Supabase a custo zero (UC06)
 [triggers]
 crons = ["* * * * *"]
@@ -13,6 +19,7 @@ STATION_LAT = 41.1785
 STATION_LON = -8.6080
 STATION_ALT_M = 150.0
 
-# Segredos a configurar via 'wrangler secret put' ou Dashboard:
+# Segredos a configurar via GitHub Secrets ou Cloudflare Dashboard:
 # - SUPABASE_URL
-# - SUPABASE_SECRET_KEY (ou SUPABASE_SERVICE_ROLE_KEY)
+# - SUPABASE_SECRET_KEY
+# - SUPABASE_PUBLISHABLE_KEY

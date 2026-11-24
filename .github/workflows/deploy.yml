@@ -1,14 +1,15 @@
-name: Deploy STAER to Cloudflare
+name: Deploy STAER to Cloudflare Worker
 
 on:
   push:
     branches:
       - main
       - master
+  workflow_dispatch:
 
 jobs:
-  # 1. Alojamento do Website no Cloudflare Pages
-  deploy-pages:
+  deploy-worker:
+    name: Build Web & Deploy Cloudflare Worker
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repositório
@@ -19,35 +20,25 @@ jobs:
         with:
           node-version: 20
 
-      - name: Instalar e Compilar Frontend Web
+      - name: Instalar Dependências e Compilar Frontend Web (React SPA)
         run: |
           cd web
           npm install
           npm run build
 
-      - name: Publicar no Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy web/dist --project-name=staer-flight-radar
+      - name: Instalar Dependências do Worker
+        run: |
+          cd worker
+          npm install
 
-  # 2. Alojamento do Backend Edge no Cloudflare Workers
-  deploy-worker:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Repositório
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Publicar Cloudflare Worker
+      - name: Publicar Cloudflare Worker (Frontend + API + Cron)
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: 'worker'
           command: deploy
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}

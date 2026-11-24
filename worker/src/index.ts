@@ -8,6 +8,9 @@
 import { createClient } from '@supabase/supabase-js';
 
 export interface Env {
+  ASSETS?: {
+    fetch: (request: Request) => Promise<Response>;
+  };
   DUMP1090_URL: string;
   STATION_LAT: number;
   STATION_LON: number;
@@ -158,6 +161,18 @@ export default {
       }
 
       return response;
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      return new Response(JSON.stringify({ error: 'Endpoint da API STAER não encontrado', path: url.pathname }), {
+        status: 404,
+        headers: corsHeaders
+      });
+    }
+
+    // Se NÃO for uma rota de API (/api/*), serve os ficheiros estáticos do Frontend (React SPA)
+    if (env.ASSETS) {
+      return await env.ASSETS.fetch(request);
     }
 
     return new Response(JSON.stringify({ message: 'STAER Cloudflare Worker Operacional', status: 'online' }), {
