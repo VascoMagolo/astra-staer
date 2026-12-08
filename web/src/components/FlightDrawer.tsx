@@ -130,7 +130,7 @@ export default function FlightDrawer({
         style={{
           position: 'relative',
           width: '100%',
-          height: 180,
+          height: 142,
           backgroundColor: theme.bgElevated,
           borderBottom: `1px solid ${theme.border}`,
           display: 'flex',
@@ -214,7 +214,7 @@ export default function FlightDrawer({
         )}
       </div>
 
-      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         {/* ALERTA EMERGÊNCIA */}
         {isEmergency && (
           <div
@@ -342,10 +342,10 @@ export default function FlightDrawer({
                 </div>
               </div>
 
-              {(origMetar || destMetar) && (
+              {(origMetar || destMetar) ? (
                 <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${theme.border}`, display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.68rem', fontWeight: 600, color: theme.textMuted }}>
-                    <CloudSun size={12} /> METAR Aeroportos (AviationWeather)
+                    <CloudSun size={12} /> METAR Aeroportos (ao vivo)
                   </div>
                   {origMetar && (
                     <div style={{ fontSize: '0.72rem', color: theme.textSecondary }}>
@@ -363,6 +363,10 @@ export default function FlightDrawer({
                       {destMetar.qnh_hpa ? `QNH ${destMetar.qnh_hpa}` : ''}
                     </div>
                   )}
+                </div>
+              ) : (
+                <div style={{ marginTop: 8, fontSize: '0.68rem', color: theme.textMuted }}>
+                  METAR de aeroportos indisponível no momento
                 </div>
               )}
             </>

@@ -345,10 +345,15 @@ async def get_live_traffic(
         if cached and now_ts - cached["ts"] < 4.0:
             return cached["aircraft"]
         try:
-            async with httpx.AsyncClient(timeout=5.0, headers={"User-Agent": CONTACT_UA}) as client:
+            async with httpx.AsyncClient(timeout=4.0, headers={"User-Agent": CONTACT_UA}) as client:
                 r = await client.get(f"https://opendata.adsb.fi/api/v2/lat/{snap_lat}/lon/{snap_lon}/dist/{req_dist}")
                 if r.status_code == 200:
                     data = r.json().get("aircraft", [])
+                    adsbfi_cache[key] = {"ts": now_ts, "aircraft": data}
+                    return data
+                r2 = await client.get(f"https://api.adsb.lol/v2/lat/{snap_lat}/lon/{snap_lon}/dist/{req_dist}")
+                if r2.status_code == 200:
+                    data = r2.json().get("ac", [])
                     adsbfi_cache[key] = {"ts": now_ts, "aircraft": data}
                     return data
         except Exception:
@@ -674,11 +679,10 @@ async def get_weather_grid(
     """Grelha meteorológica mundial em tempo real (Vento, Temperatura, Humidade) via Open-Meteo."""
     global weather_cache
     now_ts = asyncio.get_event_loop().time()
-    r_half = lambda v: round(v * 2) / 2
-    s = r_half(max(-82.0, min(82.0, south)))
-    n = max(s + 0.5, r_half(min(84.0, north)))
-    w = r_half(max(-180.0, min(179.0, west)))
-    e = max(w + 0.5, r_half(min(180.0, east)))
+    s = math.floor(max(-82.0, min(82.0, south)) * 2) / 2
+    n = max(s + 0.5, math.ceil(min(84.0, north) * 2) / 2)
+    w = math.floor(max(-180.0, min(179.0, west)) * 2) / 2
+    e = max(w + 0.5, math.ceil(min(180.0, east) * 2) / 2)
 
     key = f"{s}:{n}:{w}:{e}"
     if key in weather_cache and now_ts - weather_cache[key]["ts"] < 300.0:

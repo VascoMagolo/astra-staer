@@ -116,7 +116,11 @@ export default function FlightRadarMap({
       iconSize: [12, 12],
       iconAnchor: [6, 6]
     });
-    L.marker([STATION_COORDINATES.lat, STATION_COORDINATES.lon], { icon: antennaIcon })
+    L.marker([STATION_COORDINATES.lat, STATION_COORDINATES.lon], {
+      icon: antennaIcon,
+      title: 'Estação Terrestre SSR DEE / ISEP',
+      alt: 'Estação Terrestre SSR DEE / ISEP'
+    })
       .bindTooltip('<b>Estação Terrestre SSR (DEE / ISEP)</b><br>Porto · 1090 MHz', { direction: 'top' })
       .addTo(map);
 
@@ -214,6 +218,7 @@ export default function FlightRadarMap({
 
     if (weatherMode === 'rain' && rainTileUrl) {
       rainTileRef.current = L.tileLayer(rainTileUrl, {
+        maxNativeZoom: 7,
         maxZoom: 16,
         opacity: 0.65,
         zIndex: 350
@@ -250,8 +255,12 @@ export default function FlightRadarMap({
 
   useEffect(() => {
     if (!mapRef.current || !fitBoundsCommand) return;
-    mapRef.current.fitBounds(fitBoundsCommand.bounds, { padding: [70, 70], maxZoom: 9 });
-  }, [fitBoundsCommand]);
+    mapRef.current.fitBounds(fitBoundsCommand.bounds, {
+      paddingTopLeft: [selectedHex ? 405 : 60, 60],
+      paddingBottomRight: [60, 60],
+      maxZoom: 9
+    });
+  }, [fitBoundsCommand, selectedHex]);
 
   // 6. Camada Open-Meteo (Vento, Temperatura, Humidade)
   useEffect(() => {
@@ -325,7 +334,7 @@ export default function FlightRadarMap({
     onVisibleCountChange?.(inView.length);
 
     const currentHexes = new Set<string>();
-    const showLabels = zoom >= 6;
+    const showLabels = zoom >= 7;
     const labelBg = theme === 'light' ? '#ffffff' : '#202124';
     const labelFg = theme === 'light' ? '#202124' : '#f1f3f4';
     const labelBorder = theme === 'light' ? '#dadce0' : '#3c4043';
@@ -375,7 +384,7 @@ export default function FlightRadarMap({
                   isEmergency ? '#fff' : isSelected ? '#0f0f0f' : labelFg
                 }; border: 1px solid ${
                   isEmergency ? '#ea4335' : isSelected ? '#fbbc04' : labelBorder
-                }; font-size: 9px; font-weight: 600; font-family: monospace; padding: 1px 5px; border-radius: 4px; margin-top: 2px; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,0.25);">
+                }; font-size: 8.5px; font-weight: 600; font-family: monospace; padding: 1px 4px; border-radius: 4px; margin-top: 2px; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,0.25);">
                   ${isEmergency ? `SQK ${ac.squawk} · ` : ''}${labelTitle}<span style="opacity:0.75">${typeTag}</span>
                 </div>`
               : ''

@@ -63,6 +63,7 @@ export class WeatherCanvasController {
   private particles: WindParticle[] = [];
   private reducedMotion: boolean;
   private offscreenCanvas: HTMLCanvasElement;
+  private windLabelCanvas: HTMLCanvasElement;
 
   constructor(map: L.Map) {
     this.map = map;
@@ -90,6 +91,7 @@ export class WeatherCanvasController {
     this.ctx = this.canvas.getContext('2d')!;
 
     this.offscreenCanvas = document.createElement('canvas');
+    this.windLabelCanvas = document.createElement('canvas');
 
     this.syncCanvasPositionAndSize();
     this.map.on('movestart zoomstart', this.handleMoveStart);
@@ -124,6 +126,7 @@ export class WeatherCanvasController {
       if (this.reducedMotion) {
         this.renderWindVectorsStatic();
       } else {
+        this.buildWindLabelCache();
         this.initParticles();
         this.startWindAnimation();
       }
@@ -147,6 +150,7 @@ export class WeatherCanvasController {
       if (this.reducedMotion) {
         this.renderWindVectorsStatic();
       } else {
+        this.buildWindLabelCache();
         this.initParticles();
         this.startWindAnimation();
       }
@@ -312,6 +316,47 @@ export class WeatherCanvasController {
     this.drawGridLabels('wind');
   }
 
+  private buildWindLabelCache() {
+    if (!this.grid) return;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    this.windLabelCanvas.width = w;
+    this.windLabelCanvas.height = h;
+    const lctx = this.windLabelCanvas.getContext('2d')!;
+    lctx.clearRect(0, 0, w, h);
+    lctx.font = '600 10px Inter, system-ui, sans-serif';
+    lctx.textAlign = 'center';
+    lctx.textBaseline = 'middle';
+
+    for (const pt of this.grid.points) {
+      const cp = this.map.latLngToContainerPoint([pt.lat, pt.lon]);
+      if (cp.x < 45 || cp.x > w - 45 || cp.y < 85 || cp.y > h - 75) continue;
+
+      const rad = (pt.wind_dir_deg * Math.PI) / 180;
+      const ux = -Math.sin(rad);
+      const uy = Math.cos(rad);
+      const [r, g, b] = interpolateColor(WIND_STOPS, pt.wind_speed_kmh);
+
+      lctx.strokeStyle = `rgb(${r}, ${g}, ${b})`;
+      lctx.lineWidth = 2;
+      lctx.beginPath();
+      lctx.moveTo(cp.x - ux * 9, cp.y - uy * 9 - 10);
+      lctx.lineTo(cp.x + ux * 9, cp.y + uy * 9 - 10);
+      lctx.stroke();
+
+      lctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+      lctx.beginPath();
+      lctx.arc(cp.x + ux * 9, cp.y + uy * 9 - 10, 2.5, 0, Math.PI * 2);
+      lctx.fill();
+
+      const label = `${Math.round(pt.wind_speed_kmh)} km/h`;
+      lctx.fillStyle = 'rgba(15, 15, 15, 0.78)';
+      lctx.fillRect(cp.x - 24, cp.y + 3, 48, 16);
+      lctx.fillStyle = '#f1f3f4';
+      lctx.fillText(label, cp.x, cp.y + 11);
+    }
+  }
+
   private initParticles() {
     const w = this.canvas.width;
     const h = this.canvas.height;
@@ -330,11 +375,11 @@ export class WeatherCanvasController {
       const h = this.canvas.height;
 
       this.ctx.globalCompositeOperation = 'destination-in';
-      this.ctx.fillStyle = 'rgba(0, 0, 0, 0.89)';
+      this.ctx.fillStyle = 'rgba(0, 0, 0, 0.84)';
       this.ctx.fillRect(0, 0, w, h);
       this.ctx.globalCompositeOperation = 'source-over';
 
-      this.ctx.lineWidth = 2.0;
+      this.ctx.lineWidth = 1.8;
       for (const p of this.particles) {
         if (p.age >= p.maxAge || p.x < 0 || p.x > w || p.y < 0 || p.y > h) {
           p.x = Math.random() * w;
@@ -349,12 +394,12 @@ export class WeatherCanvasController {
           continue;
         }
 
-        const speedScale = 0.095;
+        const speedScale = 0.085;
         const nextX = p.x + val.vx * speedScale;
         const nextY = p.y + val.vy * speedScale;
 
         const [r, g, b] = interpolateColor(WIND_STOPS, val.wind_speed_kmh);
-        this.ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.9)`;
+        this.ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.88)`;
         this.ctx.beginPath();
         this.ctx.moveTo(p.x, p.y);
         this.ctx.lineTo(nextX, nextY);
@@ -364,6 +409,8 @@ export class WeatherCanvasController {
         p.y = nextY;
         p.age++;
       }
+
+      this.ctx.drawImage(this.windLabelCanvas, 0, 0);
 
       this.animId = requestAnimationFrame(tick);
     };

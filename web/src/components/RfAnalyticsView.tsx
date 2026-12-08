@@ -252,6 +252,48 @@ export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element
             </div>
           </div>
         </div>
+
+        {/* TABELA DE SETORES E SOMBRA ELETROMAGNÉTICA (ΔL) */}
+        {sectors.some((s) => s.count > 0) && (
+          <div
+            style={{
+              backgroundColor: theme.bgSurface,
+              border: `1px solid ${theme.border}`,
+              borderRadius: 12,
+              padding: 18
+            }}
+          >
+            <h3 style={{ margin: '0 0 10px 0', fontSize: '0.92rem', color: theme.textPrimary }}>
+              Análise por Setor Azimutal (Deteção de Sombra de Edifícios em torno do ISEP)
+            </h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 8 }}>
+              {sectors
+                .filter((s) => s.count > 0)
+                .map((s) => (
+                  <div
+                    key={s.deg}
+                    style={{
+                      backgroundColor: theme.bgElevated,
+                      border: `1px solid ${theme.border}`,
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      fontSize: '0.75rem'
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: theme.accent }}>
+                      {s.deg}°–{s.deg + 15}°
+                    </div>
+                    <div style={{ color: theme.textPrimary, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                      Máx: <strong>{s.maxDistKm.toFixed(0)} km</strong>
+                    </div>
+                    <div style={{ color: theme.textSecondary, fontSize: '0.7rem', fontVariantNumeric: 'tabular-nums' }}>
+                      P_norm: {s.avgPNorm} dB ({s.count})
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

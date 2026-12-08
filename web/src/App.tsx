@@ -430,6 +430,9 @@ export default function App(): JSX.Element {
         >
           <Search size={16} color={theme.textMuted} />
           <input
+            id="staer-search-input"
+            name="search"
+            aria-label="Pesquisar voo, modelo, matrícula ou squawk"
             type="text"
             placeholder="Pesquisar voo, modelo (B738, A320), matrícula ou squawk..."
             value={searchQuery}
@@ -446,6 +449,7 @@ export default function App(): JSX.Element {
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
+              aria-label="Limpar pesquisa"
               style={{ border: 'none', background: 'transparent', color: theme.textMuted, cursor: 'pointer', display: 'flex' }}
             >
               <X size={15} />
@@ -774,7 +778,7 @@ export default function App(): JSX.Element {
                   />
                 )}
 
-                {weatherMode !== 'none' && weatherMode !== 'rain' && (
+                {weatherMode !== 'none' && (
                   <div
                     style={{
                       position: 'absolute',
@@ -785,15 +789,23 @@ export default function App(): JSX.Element {
                       border: `1px solid ${theme.border}`,
                       borderRadius: 10,
                       padding: '8px 12px',
-                      minWidth: 195,
+                      minWidth: 210,
                       boxShadow: theme.shadow
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', fontWeight: 600, marginBottom: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', fontWeight: 600, marginBottom: 5 }}>
                       <span>
-                        {weatherMode === 'wind' ? 'Vento (km/h)' : weatherMode === 'temperature' ? 'Temperatura (°C)' : 'Humidade (%)'}
+                        {weatherMode === 'wind'
+                          ? 'Vento (km/h)'
+                          : weatherMode === 'temperature'
+                          ? 'Temperatura (°C)'
+                          : weatherMode === 'humidity'
+                          ? 'Humidade (%)'
+                          : 'Precipitação (dBZ)'}
                       </span>
-                      <span style={{ color: theme.textMuted }}>Open-Meteo</span>
+                      <span style={{ color: theme.textMuted }}>
+                        {weatherMode === 'rain' ? 'RainViewer' : 'Open-Meteo'}
+                      </span>
                     </div>
                     <div
                       style={{
@@ -804,9 +816,22 @@ export default function App(): JSX.Element {
                             ? 'linear-gradient(90deg, #38bdf8, #22d3ee, #22c55e, #f59e0b, #ef4444)'
                             : weatherMode === 'temperature'
                             ? 'linear-gradient(90deg, #2563eb, #06b6d4, #22c55e, #eab308, #ef4444)'
-                            : 'linear-gradient(90deg, #f59e0b, #10b981, #0ea5e9, #6366f1)'
+                            : weatherMode === 'humidity'
+                            ? 'linear-gradient(90deg, #f59e0b, #10b981, #0ea5e9, #6366f1)'
+                            : 'linear-gradient(90deg, #38bdf8, #22c55e, #facc15, #f97316, #ef4444)'
                       }}
                     />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.64rem', color: theme.textSecondary, marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+                      {weatherMode === 'wind' ? (
+                        <><span>0</span><span>25</span><span>50</span><span>95+ km/h</span></>
+                      ) : weatherMode === 'temperature' ? (
+                        <><span>-10°C</span><span>12°C</span><span>22°C</span><span>35°C+</span></>
+                      ) : weatherMode === 'humidity' ? (
+                        <><span>20%</span><span>50%</span><span>75%</span><span>95%+</span></>
+                      ) : (
+                        <><span>Fraca</span><span>Moderada</span><span>Forte</span></>
+                      )}
+                    </div>
                   </div>
                 )}
 

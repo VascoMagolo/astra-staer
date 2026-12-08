@@ -52,6 +52,52 @@ function calculateElevation(groundKm: number, altAircraftM: number, altStationM:
   return Math.atan2(deltaHKm, groundKm) * (180 / Math.PI);
 }
 
+function parseRawMetar(icao: string, rawLine: string) {
+  const raw = rawLine.trim();
+  if (!raw) return null;
+  let windDir: number | null = null;
+  let windKt: number | null = null;
+  const wMatch = raw.match(/\b(\d{3}|VRB)(\d{2,3})(?:G\d{2,3})?KT\b/);
+  if (wMatch) {
+    windDir = wMatch[1] === 'VRB' ? null : parseInt(wMatch[1], 10);
+    windKt = parseInt(wMatch[2], 10);
+  }
+  let tempC: number | null = null;
+  let dewpC: number | null = null;
+  const tMatch = raw.match(/\b(M?\d{2})\/(M?\d{2})\b/);
+  if (tMatch) {
+    tempC = parseInt(tMatch[1].replace('M', '-'), 10);
+    dewpC = parseInt(tMatch[2].replace('M', '-'), 10);
+  }
+  let qnhHpa: number | null = null;
+  const qMatch = raw.match(/\bQ(\d{4})\b/);
+  if (qMatch) {
+    qnhHpa = parseInt(qMatch[1], 10);
+  } else {
+    const aMatch = raw.match(/\bA(\d{4})\b/);
+    if (aMatch) qnhHpa = Math.round((parseInt(aMatch[1], 10) / 100) * 33.8639);
+  }
+  return {
+    airport_icao: icao.toUpperCase(),
+    name: null,
+    metar_raw: raw,
+    temp_c: tempC,
+    dewp_c: dewpC,
+    wind_dir: windDir,
+    wind_speed_kt: windKt,
+    qnh_hpa: qnhHpa,
+    visib: raw.includes('CAVOK') ? '10 km+' : null,
+    observed_at: new Date().toISOString()
+  };
+}
+
+function sanitizeAltFt(alt: any, speed: any): number | null {
+  if (alt === 'ground') return 0;
+  if (typeof alt !== 'number' || isNaN(alt)) return null;
+  if (alt < 0 && alt > -600 && (typeof speed !== 'number' || speed < 150)) return 0;
+  return Math.round(alt);
+}
+
 async function fetchWithTimeout(targetUrl: string, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -171,19 +217,31 @@ export default {
           env.DUMP1090_URL,
           2,
           ctx,
-          2000
+          2500
         );
 
-        const fetchAdsbFi =
-          scope !== 'dee'
-            ? fetchJsonWithEdgeCache(
-                `https://cache.staer.local/adsbfi/${snapLat}/${snapLon}/${reqDist}`,
-                `https://opendata.adsb.fi/api/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
-                4,
-                ctx,
-                2500
-              )
-            : Promise.resolve(null);
+        const fetchRegionalAdsb = async () => {
+          if (scope === 'dee') return null;
+          const fi = await fetchJsonWithEdgeCache(
+            `https://cache.staer.local/adsbfi/${snapLat}/${snapLon}/${reqDist}`,
+            `https://opendata.adsb.fi/api/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
+            5,
+            ctx,
+            3200
+          );
+          if (fi && Array.isArray(fi.aircraft)) return { list: fi.aircraft, tag: 'adsb_fi' };
+
+          // Fallback Istio-Envoy em api.adsb.lol (cache 12s para manter quota gratuita folgada)
+          const lol = await fetchJsonWithEdgeCache(
+            `https://cache.staer.local/adsblol/${snapLat}/${snapLon}/${reqDist}`,
+            `https://api.adsb.lol/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
+            12,
+            ctx,
+            3500
+          );
+          if (lol && Array.isArray(lol.ac)) return { list: lol.ac, tag: 'adsb_lol' };
+          return null;
+        };
 
         const openSkyTarget = useOpenSkyBbox
           ? `https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`
@@ -195,10 +253,10 @@ export default {
 
         const fetchOpenSky =
           scope === 'global'
-            ? fetchJsonWithEdgeCache(openSkyCacheKey, openSkyTarget, 12, ctx, 2800)
+            ? fetchJsonWithEdgeCache(openSkyCacheKey, openSkyTarget, 15, ctx, 5200)
             : Promise.resolve(null);
 
-        const [deeData, adsbFiData, openSkyData] = await Promise.all([fetchDee, fetchAdsbFi, fetchOpenSky]);
+        const [deeData, regionalRes, openSkyData] = await Promise.all([fetchDee, fetchRegionalAdsb(), fetchOpenSky]);
 
         const merged = new Map<string, any>();
         const activeSources: string[] = [];
@@ -242,16 +300,17 @@ export default {
           }
         }
 
-        // B. adsb.fi Regional (250 NM com modelo específico, matrícula, OAT, vento)
-        if (adsbFiData && Array.isArray(adsbFiData.aircraft)) {
-          activeSources.push('adsb_fi');
-          for (const ac of adsbFiData.aircraft) {
+        // B. adsb.fi / adsb.lol Regional (250 NM com modelo específico, matrícula, OAT, vento)
+        if (regionalRes && Array.isArray(regionalRes.list)) {
+          activeSources.push(regionalRes.tag);
+          for (const ac of regionalRes.list) {
             const hex = (ac.hex || '').trim().toLowerCase();
             const lat = ac.lat;
             const lon = ac.lon;
             if (!hex || typeof lat !== 'number' || typeof lon !== 'number') continue;
 
-            const altBaro = typeof ac.alt_baro === 'number' ? ac.alt_baro : (ac.alt_baro === 'ground' ? 0 : null);
+            const speedKt = typeof ac.gs === 'number' ? Math.round(ac.gs) : null;
+            const altBaro = sanitizeAltFt(ac.alt_baro, speedKt);
             const existing = merged.get(hex);
 
             merged.set(hex, {
@@ -261,7 +320,7 @@ export default {
               lat,
               lon,
               altitude: altBaro ?? existing?.altitude ?? null,
-              speed: typeof ac.gs === 'number' ? Math.round(ac.gs) : (existing?.speed ?? null),
+              speed: speedKt ?? existing?.speed ?? null,
               track: typeof ac.track === 'number' ? Math.round(ac.track * 10) / 10 : (existing?.track ?? null),
               vert_rate: typeof ac.baro_rate === 'number' ? ac.baro_rate : (existing?.vert_rate ?? null),
               squawk: ac.squawk || existing?.squawk || null,
@@ -292,7 +351,8 @@ export default {
             if (!hex) continue;
             const lat = ac.lat;
             const lon = ac.lon;
-            const altFt = typeof ac.altitude === 'number' ? ac.altitude : null;
+            const speedKt = typeof ac.speed === 'number' ? Math.round(ac.speed) : null;
+            const altFt = sanitizeAltFt(ac.altitude, speedKt);
             const existing = merged.get(hex);
 
             let distKm: number | null = null;
@@ -576,12 +636,13 @@ export default {
       const west = Math.max(-180, Math.min(179, isNaN(rawW) ? -13.5 : rawW));
       const east = Math.max(west + 0.5, Math.min(180, isNaN(rawE) ? -3.5 : rawE));
 
-      // Arredonda a 0.5° para maximizar acerto na cache
-      const rHalf = (v: number) => Math.round(v * 2) / 2;
-      const s = rHalf(south);
-      const n = Math.max(s + 0.5, rHalf(north));
-      const w = rHalf(west);
-      const e = Math.max(w + 0.5, rHalf(east));
+      // Arredonda PARA FORA a 0.5° para cobrir 100% do ecrã sem cortes nas margens
+      const floorHalf = (v: number) => Math.floor(v * 2) / 2;
+      const ceilHalf = (v: number) => Math.ceil(v * 2) / 2;
+      const s = floorHalf(south);
+      const n = Math.max(s + 0.5, ceilHalf(north));
+      const w = floorHalf(west);
+      const e = Math.max(w + 0.5, ceilHalf(east));
 
       const rows = 5;
       const cols = 5;
@@ -664,7 +725,7 @@ export default {
         3000
       );
 
-      const reports = Array.isArray(raw)
+      let reports = Array.isArray(raw)
         ? raw.map((m: any) => ({
             airport_icao: m.icaoId,
             name: m.name || null,
@@ -678,6 +739,23 @@ export default {
             observed_at: m.reportTime || new Date().toISOString()
           }))
         : [];
+
+      // Fallback para VATSIM METAR se AviationWeather falhar ou não devolver todos
+      if (reports.length === 0) {
+        const vatsimResults = await Promise.all(
+          ids.map(async (icao) => {
+            try {
+              const r = await fetchWithTimeout(`https://metar.vatsim.net/metar.php?id=${icao}`, 2500);
+              if (!r.ok) return null;
+              const txt = await r.text();
+              return parseRawMetar(icao, txt);
+            } catch {
+              return null;
+            }
+          })
+        );
+        reports = vatsimResults.filter(Boolean) as any[];
+      }
 
       return new Response(JSON.stringify(reports), {
         headers: { ...corsHeaders, 'Cache-Control': 'public, max-age=300, s-maxage=300' }
@@ -741,7 +819,8 @@ export default {
               const hex = String(ac.hex).trim().toLowerCase();
               const lat = typeof ac.lat === 'number' ? ac.lat : null;
               const lon = typeof ac.lon === 'number' ? ac.lon : null;
-              const altFt = typeof ac.altitude === 'number' ? ac.altitude : null;
+              const speedKt = typeof ac.speed === 'number' ? Math.round(ac.speed) : null;
+            const altFt = sanitizeAltFt(ac.altitude, speedKt);
               let distKm: number | null = null;
               let azimuth: number | null = null;
               let pNorm: number | null = null;
@@ -792,9 +871,27 @@ export default {
       });
     }
 
-    // Ficheiros Estáticos do Frontend (React SPA)
+    // Ficheiros Estáticos do Frontend (React SPA) com proteção de cache e MIME
     if (env.ASSETS) {
-      return await env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      const cType = assetRes.headers.get('content-type') || '';
+
+      // Evita que pedidos a ficheiros /assets/*.js antigos devolvam index.html com status 200 (MIME error)
+      if (url.pathname.startsWith('/assets/') && cType.includes('text/html')) {
+        return new Response('Asset not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+      }
+
+      const outHeaders = new Headers(assetRes.headers);
+      if (url.pathname.startsWith('/assets/')) {
+        outHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+      } else if (cType.includes('text/html') || url.pathname === '/' || url.pathname.endsWith('.html')) {
+        outHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      }
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers: outHeaders
+      });
     }
 
     return new Response(JSON.stringify({ message: 'STAER Cloudflare Worker Operacional', status: 'online' }), {
