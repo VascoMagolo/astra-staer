@@ -266,7 +266,7 @@ export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element
             <h3 style={{ margin: '0 0 10px 0', fontSize: '0.92rem', color: theme.textPrimary }}>
               Análise por Setor Azimutal (Deteção de Sombra de Edifícios em torno do ISEP)
             </h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
               {sectors
                 .filter((s) => s.count > 0)
                 .map((s) => (
@@ -286,7 +286,14 @@ export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element
                     <div style={{ color: theme.textPrimary, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                       Máx: <strong>{s.maxDistKm.toFixed(0)} km</strong>
                     </div>
-                    <div style={{ color: theme.textSecondary, fontSize: '0.7rem', fontVariantNumeric: 'tabular-nums' }}>
+                    <div
+                      style={{
+                        color: theme.textSecondary,
+                        fontSize: '0.7rem',
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
                       P_norm: {s.avgPNorm} dB ({s.count})
                     </div>
                   </div>

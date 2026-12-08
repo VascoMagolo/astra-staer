@@ -341,8 +341,19 @@ export default {
             const lat = ac.lat;
             const lon = ac.lon;
             if (!hex || typeof lat !== 'number' || typeof lon !== 'number') continue;
-            // Ignora torres de solo / balizas aeroportuárias (TWR / GND)
-            if (ac.t === 'TWR' || ac.t === 'GND' || ac.r === 'TWR') continue;
+            // Ignora torres de solo e viaturas aeroportuárias (TWR / GND / C1-C2 / Follow-Me)
+            const fl = ac.flight ? String(ac.flight).trim() : '';
+            if (
+              ac.t === 'TWR' ||
+              ac.t === 'GND' ||
+              ac.t === 'GRND' ||
+              ac.r === 'TWR' ||
+              ac.category === 'C1' ||
+              ac.category === 'C2' ||
+              /^FM\d+/i.test(fl)
+            ) {
+              continue;
+            }
 
             const speedKt = typeof ac.gs === 'number' ? Math.round(ac.gs) : null;
             const altBaro = sanitizeAltFt(ac.alt_baro, speedKt);
