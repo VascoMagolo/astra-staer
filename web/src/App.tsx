@@ -1,4 +1,21 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import {
+  Menu,
+  Search,
+  X,
+  Map as MapIcon,
+  Box,
+  List,
+  Radio,
+  History,
+  Sun,
+  Moon,
+  AlertTriangle,
+  LocateFixed,
+  Play,
+  Pause,
+  Plane
+} from 'lucide-react';
 import {
   AircraftTelemetry,
   AircraftEnrichedDetails,
@@ -6,46 +23,70 @@ import {
   FilterParams,
   TrafficScope,
   WeatherLayerMode,
-  WeatherGridResponse
+  WeatherGridResponse,
+  ActiveView,
+  SnapshotFrame
 } from '../../shared/types';
 import { staerApi } from '../../shared/api';
 import { STATION_COORDINATES } from '../../shared/radioMath';
 import FlightRadarMap, { MapViewport } from './components/FlightRadarMap';
-import ThreeRadarScope from './components/ThreeRadarScope';
 import FlightDrawer from './components/FlightDrawer';
-import FlightListPanel from './components/FlightListPanel';
+import FlightsTableView from './components/FlightsTableView';
+import RfAnalyticsView from './components/RfAnalyticsView';
+import ReplayView from './components/ReplayView';
+import { THEMES, UiTheme } from './theme';
+
+const ThreeRadarScope = lazy(() => import('./components/ThreeRadarScope'));
 
 const WEATHER_OPTIONS: Array<{ id: WeatherLayerMode; label: string }> = [
   { id: 'none', label: 'Limpo' },
   { id: 'wind', label: 'Vento' },
-  { id: 'temperature', label: 'Temp' },
-  { id: 'humidity', label: 'Humidade' }
+  { id: 'temperature', label: 'Temperatura' },
+  { id: 'humidity', label: 'Humidade' },
+  { id: 'rain', label: 'Chuva' }
 ];
 
 const SCOPE_OPTIONS: Array<{ id: TrafficScope; label: string }> = [
   { id: 'global', label: 'Mundo' },
-  { id: 'region', label: 'Regional 250NM' },
+  { id: 'region', label: 'Regional' },
   { id: 'dee', label: 'DEE Porto' }
 ];
 
+const EMERGENCY_SQUAWKS = new Set(['7700', '7600', '7500']);
+
 export default function App(): JSX.Element {
-  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  const [uiTheme, setUiTheme] = useState<UiTheme>('dark');
+  const theme = THEMES[uiTheme];
+
+  const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(false);
+  const [activeView, setActiveView] = useState<ActiveView>('radar');
   const [scope, setScope] = useState<TrafficScope>('global');
+
   const [weatherMode, setWeatherMode] = useState<WeatherLayerMode>('none');
   const [weatherGrid, setWeatherGrid] = useState<WeatherGridResponse | null>(null);
+  const [rainTileUrl, setRainTileUrl] = useState<string | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
 
   const [aircraft, setAircraft] = useState<AircraftTelemetry[]>([]);
   const [totalGlobal, setTotalGlobal] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState<number>(0);
+
   const [selectedHex, setSelectedHex] = useState<string | null>(null);
   const [selectedDetails, setSelectedDetails] = useState<AircraftEnrichedDetails | null>(null);
   const [loadingDetails, setLoadingDetails] = useState<boolean>(false);
-  const [showListPanel, setShowListPanel] = useState<boolean>(false);
+  const [followSelected, setFollowSelected] = useState<boolean>(false);
 
+  const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [altitudeFilter, setAltitudeFilter] = useState<'all' | 'low' | 'high'>('all');
   const [isLive, setIsLive] = useState<boolean>(true);
+
+  // Estado de Replay Histórico / Offline (UC09 / UC10)
+  const [replayFrames, setReplayFrames] = useState<SnapshotFrame[] | null>(null);
+  const [replayLabel, setReplayLabel] = useState<string>('');
+  const [replayIdx, setReplayIdx] = useState<number>(0);
+  const [replayPlaying, setReplayPlaying] = useState<boolean>(false);
+  const [replaySpeed, setReplaySpeed] = useState<number>(1);
 
   const [viewport, setViewport] = useState<MapViewport>({
     lat: STATION_COORDINATES.lat,
@@ -63,12 +104,7 @@ export default function App(): JSX.Element {
     ts: number;
   } | null>(null);
 
-  // Cache local de modelos específicos já resolvidos
   const metaCacheRef = useRef<Record<string, AircraftMetadata>>({});
-  const lastTrafficCenterRef = useRef<{ lat: number; lon: number }>({
-    lat: STATION_COORDINATES.lat,
-    lon: STATION_COORDINATES.lon
-  });
 
   const hydrateAircraftList = useCallback((list: AircraftTelemetry[]) => {
     return list.map((ac) => {
@@ -85,8 +121,9 @@ export default function App(): JSX.Element {
     });
   }, []);
 
-  // 1. Arranque instantâneo (Regional+DEE em <300ms) + Polling contínuo de Telemetria
+  // 1. Polling ao Vivo (pausa automaticamente durante Replay)
   useEffect(() => {
+    if (replayFrames) return;
     let isMounted = true;
 
     const buildFilters = (overrideScope?: TrafficScope): FilterParams => {
@@ -116,13 +153,10 @@ export default function App(): JSX.Element {
           setIsLive(true);
         }
       } catch {
-        if (isMounted) {
-          setIsLive(false);
-        }
+        if (isMounted) setIsLive(false);
       }
     };
 
-    // Se ainda não temos aeronaves e estamos em modo global, mostra imediatamente a camada rápida (region)
     if (aircraft.length === 0 && scope === 'global') {
       fetchTelemetry('region').then(() => {
         if (isMounted) fetchTelemetry('global');
@@ -137,18 +171,30 @@ export default function App(): JSX.Element {
       isMounted = false;
       clearInterval(interval);
     };
-  }, [altitudeFilter, scope, viewport.zoom, Math.round(viewport.lat), Math.round(viewport.lon), hydrateAircraftList]);
+  }, [replayFrames, altitudeFilter, scope, viewport.zoom, Math.round(viewport.lat), Math.round(viewport.lon), hydrateAircraftList]);
 
-  // 2. Carregamento automático de detalhes, fotografia real e rota ao selecionar uma aeronave
+  // 2. Temporizador do Replay Player
+  useEffect(() => {
+    if (!replayFrames || !replayPlaying || replayFrames.length <= 1) return;
+    const ms = Math.max(250, Math.round(1400 / replaySpeed));
+    const timer = setInterval(() => {
+      setReplayIdx((prev) => (prev + 1) % replayFrames.length);
+    }, ms);
+    return () => clearInterval(timer);
+  }, [replayFrames, replayPlaying, replaySpeed]);
+
+  // 3. Detalhes Enriquecidos da Aeronave Selecionada
   useEffect(() => {
     if (!selectedHex) {
       setSelectedDetails(null);
+      setFollowSelected(false);
       return;
     }
 
     let cancelled = false;
     setLoadingDetails(true);
-    const currentAc = aircraft.find((a) => a.hex === selectedHex);
+    const activeList = replayFrames ? replayFrames[replayIdx]?.aircraft || [] : aircraft;
+    const currentAc = activeList.find((a) => a.hex === selectedHex);
 
     staerApi
       .getAircraftDetails(selectedHex, currentAc?.callsign)
@@ -175,9 +221,7 @@ export default function App(): JSX.Element {
         }
       })
       .catch(() => {
-        if (!cancelled) {
-          setLoadingDetails(false);
-        }
+        if (!cancelled) setLoadingDetails(false);
       });
 
     return () => {
@@ -185,23 +229,37 @@ export default function App(): JSX.Element {
     };
   }, [selectedHex]);
 
-  // 3. Carregamento da Grelha Meteorológica (Vento, Temperatura, Humidade) para o viewport
+  // 4. Meteorologia (Open-Meteo para Vento/Temp/Humidade + RainViewer para Chuva)
   useEffect(() => {
     if (weatherMode === 'none') return;
     let cancelled = false;
     setWeatherLoading(true);
 
-    staerApi
-      .getWeatherGrid(viewport.south, viewport.north, viewport.west, viewport.east)
-      .then((grid) => {
-        if (!cancelled) {
-          setWeatherGrid(grid);
-          setWeatherLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setWeatherLoading(false);
-      });
+    if (weatherMode === 'rain') {
+      staerApi
+        .getRainRadar()
+        .then((info) => {
+          if (!cancelled) {
+            setRainTileUrl(info?.tile_url || null);
+            setWeatherLoading(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setWeatherLoading(false);
+        });
+    } else {
+      staerApi
+        .getWeatherGrid(viewport.south, viewport.north, viewport.west, viewport.east)
+        .then((grid) => {
+          if (!cancelled) {
+            setWeatherGrid(grid);
+            setWeatherLoading(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setWeatherLoading(false);
+        });
+    }
 
     return () => {
       cancelled = true;
@@ -214,21 +272,54 @@ export default function App(): JSX.Element {
     Math.round(viewport.east)
   ]);
 
-  const handleSelectAircraft = useCallback((hex: string) => {
-    setSelectedHex(hex);
-  }, []);
-
   const handleViewportChange = useCallback((vp: MapViewport) => {
-    lastTrafficCenterRef.current = { lat: vp.lat, lon: vp.lon };
     setViewport(vp);
   }, []);
 
+  const handleToggleUserGps = () => {
+    if (userLocation) {
+      setUserLocation(null);
+      return;
+    }
+    if ('geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+          setUserLocation(coords);
+          setFlyToCommand({ lat: coords.lat, lon: coords.lon, zoom: 9, ts: Date.now() });
+        },
+        () => {}
+      );
+    }
+  };
+
+  const activeSourceList = replayFrames ? replayFrames[replayIdx]?.aircraft || [] : aircraft;
+
+  const filteredAircraft = activeSourceList.filter((ac) => {
+    if (!ac || !ac.hex) return false;
+    if (!searchQuery) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      (ac.callsign && ac.callsign.toLowerCase().includes(q)) ||
+      ac.hex.toLowerCase().includes(q) ||
+      (ac.model && ac.model.toLowerCase().includes(q)) ||
+      (ac.type_code && ac.type_code.toLowerCase().includes(q)) ||
+      (ac.registration && ac.registration.toLowerCase().includes(q)) ||
+      (ac.operator && ac.operator.toLowerCase().includes(q)) ||
+      (ac.squawk && ac.squawk.includes(q))
+    );
+  });
+
+  const emergencyAircraft = activeSourceList.filter((a) => a.squawk && EMERGENCY_SQUAWKS.has(a.squawk));
+  const selectedPlane = activeSourceList.find((a) => a.hex === selectedHex);
+
   const handleFocusRoute = useCallback(() => {
-    const ac = aircraft.find((a) => a.hex === selectedHex);
     const orig = selectedDetails?.route?.origin;
     const dest = selectedDetails?.route?.destination;
     const pts: [number, number][] = [];
-    if (ac && typeof ac.lat === 'number' && typeof ac.lon === 'number') pts.push([ac.lat, ac.lon]);
+    if (selectedPlane && typeof selectedPlane.lat === 'number' && typeof selectedPlane.lon === 'number') {
+      pts.push([selectedPlane.lat, selectedPlane.lon]);
+    }
     if (orig && typeof orig.lat === 'number' && typeof orig.lon === 'number') pts.push([orig.lat, orig.lon]);
     if (dest && typeof dest.lat === 'number' && typeof dest.lon === 'number') pts.push([dest.lat, dest.lon]);
     if (pts.length >= 2) {
@@ -242,85 +333,164 @@ export default function App(): JSX.Element {
         ts: Date.now()
       });
     }
-  }, [aircraft, selectedHex, selectedDetails]);
+  }, [selectedPlane, selectedDetails]);
 
-  const filteredAircraft = (aircraft || []).filter((ac) => {
-    if (!ac || !ac.hex) return false;
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      (ac.callsign && ac.callsign.toLowerCase().includes(q)) ||
-      ac.hex.toLowerCase().includes(q) ||
-      (ac.model && ac.model.toLowerCase().includes(q)) ||
-      (ac.type_code && ac.type_code.toLowerCase().includes(q)) ||
-      (ac.registration && ac.registration.toLowerCase().includes(q)) ||
-      (ac.operator && ac.operator.toLowerCase().includes(q))
-    );
-  });
-
-  const selectedPlane = aircraft.find((a) => a && a.hex === selectedHex);
+  const navItems: Array<{ id: ActiveView; label: string; icon: JSX.Element }> = [
+    { id: 'radar', label: 'Mapa Radar', icon: <MapIcon size={20} /> },
+    { id: 'radar3d', label: 'Radar 3D', icon: <Box size={20} /> },
+    { id: 'flights', label: 'Lista de Voos', icon: <List size={20} /> },
+    { id: 'rf', label: 'Análise RF', icon: <Radio size={20} /> },
+    { id: 'replay', label: 'Replay / Offline', icon: <History size={20} /> }
+  ];
 
   return (
-    <div style={{ position: 'relative', width: '100vw', height: '100vh', overflow: 'hidden', backgroundColor: '#090c15' }}>
-      {/* TOPBAR SÓBRIA (LINEAR/APPLE GLASS) */}
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        width: '100vw',
+        height: '100vh',
+        backgroundColor: theme.bgApp,
+        color: theme.textPrimary,
+        overflow: 'hidden'
+      }}
+    >
+      {/* BARRA DE TOPO ESTILO YOUTUBE / GMAIL (SÓLIDA, FAMILIAR E LIMPA) */}
       <header
         style={{
-          position: 'absolute',
-          top: 14,
-          left: 14,
-          right: 14,
-          height: 52,
-          zIndex: 1000,
+          height: 56,
+          flexShrink: 0,
+          backgroundColor: theme.bgSurface,
+          borderBottom: `1px solid ${theme.border}`,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          background: 'rgba(13, 17, 28, 0.84)',
-          backdropFilter: 'blur(16px) saturate(110%)',
-          WebkitBackdropFilter: 'blur(16px) saturate(110%)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 14,
           padding: '0 14px',
-          boxShadow: '0 4px 20px rgba(0, 0, 0, 0.35)',
-          gap: 10
+          gap: 12,
+          zIndex: 1100
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span style={{ fontSize: '0.95rem', fontWeight: 700, letterSpacing: '-0.025em', color: '#f4f4f6' }}>
-            STAER
-          </span>
-          <div
+        {/* Esquerda: Hambúrguer + Logo */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            onClick={() => setSidebarExpanded((v) => !v)}
+            aria-label="Alternar menu lateral"
             style={{
-              display: 'inline-flex',
+              width: 38,
+              height: 38,
+              borderRadius: '50%',
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: theme.textPrimary,
+              display: 'flex',
               alignItems: 'center',
-              gap: 6,
-              fontSize: '0.72rem',
-              fontWeight: 500,
-              color: '#9da3ae',
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              padding: '2px 8px',
-              borderRadius: 9999,
-              whiteSpace: 'nowrap'
+              justifyContent: 'center',
+              cursor: 'pointer'
             }}
           >
-            <span
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: '50%',
-                backgroundColor: isLive ? '#22c55e' : '#eab308'
-              }}
-            />
-            {isLive ? '1090 MHz + Global' : 'Offline'}
-          </div>
+            <Menu size={20} />
+          </button>
 
-          {/* Seletor de Cobertura (Mundo Todo / Regional / DEE) */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 8,
+                backgroundColor: theme.accent,
+                color: theme.accentText,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              <Plane size={17} />
+            </div>
+            <span style={{ fontSize: '1.05rem', fontWeight: 700, letterSpacing: '-0.02em', color: theme.textPrimary }}>
+              STAER
+            </span>
+            <span style={{ fontSize: '0.72rem', color: theme.textMuted, fontWeight: 500 }}>Radar</span>
+          </div>
+        </div>
+
+        {/* Centro: Barra de Pesquisa estilo YouTube / Gmail */}
+        <div
+          style={{
+            flex: 1,
+            maxWidth: 500,
+            display: 'flex',
+            alignItems: 'center',
+            backgroundColor: theme.bgInput,
+            border: `1px solid ${theme.border}`,
+            borderRadius: 9999,
+            height: 38,
+            padding: '0 14px',
+            gap: 8
+          }}
+        >
+          <Search size={16} color={theme.textMuted} />
+          <input
+            type="text"
+            placeholder="Pesquisar voo, modelo (B738, A320), matrícula ou squawk..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{
+              flex: 1,
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: theme.textPrimary,
+              fontSize: '0.86rem',
+              outline: 'none'
+            }}
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              style={{ border: 'none', background: 'transparent', color: theme.textMuted, cursor: 'pointer', display: 'flex' }}
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+
+        {/* Direita: Alertas Emergência, Cobertura, Tema Claro/Escuro e Estado */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {emergencyAircraft.length > 0 && (
+            <button
+              onClick={() => {
+                const em = emergencyAircraft[0];
+                setActiveView('radar');
+                setSelectedHex(em.hex);
+                if (typeof em.lat === 'number' && typeof em.lon === 'number') {
+                  setFlyToCommand({ lat: em.lat, lon: em.lon, zoom: 7, ts: Date.now() });
+                }
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '5px 10px',
+                borderRadius: 9999,
+                border: `1px solid ${theme.danger}`,
+                backgroundColor: 'rgba(234, 67, 53, 0.14)',
+                color: theme.danger,
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <AlertTriangle size={14} />
+              SQK {emergencyAircraft[0].squawk} ({emergencyAircraft.length})
+            </button>
+          )}
+
+          {/* Seletor de Cobertura */}
           <div
             style={{
               display: 'flex',
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: 9,
+              backgroundColor: theme.bgElevated,
+              border: `1px solid ${theme.border}`,
+              borderRadius: 8,
               padding: 2,
               gap: 2
             }}
@@ -342,131 +512,13 @@ export default function App(): JSX.Element {
                   }
                 }}
                 style={{
-                  background: scope === opt.id ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
-                  color: scope === opt.id ? '#38bdf8' : '#9da3ae',
+                  border: 'none',
+                  borderRadius: 6,
+                  padding: '4px 10px',
+                  fontSize: '0.75rem',
                   fontWeight: scope === opt.id ? 600 : 500,
-                  border: 'none',
-                  padding: '3px 9px',
-                  height: 26,
-                  borderRadius: 6,
-                  fontSize: '0.74rem',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <input
-            type="text"
-            placeholder="Filtrar voo, modelo B738, matrícula..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            style={{
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              color: '#f4f4f6',
-              fontSize: '0.8rem',
-              height: 32,
-              width: 220,
-              padding: '0 12px',
-              borderRadius: 10,
-              outline: 'none'
-            }}
-          />
-
-          <div
-            style={{
-              display: 'flex',
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: 10,
-              padding: 2,
-              gap: 2
-            }}
-          >
-            <button
-              onClick={() => setViewMode('2d')}
-              style={{
-                background: viewMode === '2d' ? 'rgba(255, 255, 255, 0.1)' : 'transparent',
-                color: viewMode === '2d' ? '#f4f4f6' : '#9da3ae',
-                fontWeight: viewMode === '2d' ? 600 : 500,
-                border: 'none',
-                padding: '4px 12px',
-                height: 28,
-                borderRadius: 6,
-                fontSize: '0.78rem',
-                cursor: 'pointer'
-              }}
-            >
-              Mapa 2D
-            </button>
-            <button
-              onClick={() => setViewMode('3d')}
-              style={{
-                background: viewMode === '3d' ? 'rgba(255, 255, 255, 0.1)' : 'transparent',
-                color: viewMode === '3d' ? '#f4f4f6' : '#9da3ae',
-                fontWeight: viewMode === '3d' ? 600 : 500,
-                border: 'none',
-                padding: '4px 12px',
-                height: 28,
-                borderRadius: 6,
-                fontSize: '0.78rem',
-                cursor: 'pointer'
-              }}
-            >
-              Radar 3D
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* BARRA DE METEOROLOGIA E ATALHOS DE NAVEGAÇÃO (CANTO SUPERIOR DIREITO) */}
-      {viewMode === '2d' && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 76,
-            right: 14,
-            zIndex: 995,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap'
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 3,
-              background: 'rgba(13, 17, 28, 0.84)',
-              backdropFilter: 'blur(16px) saturate(110%)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: 10,
-              padding: 3,
-              boxShadow: '0 4px 16px rgba(0,0,0,0.3)'
-            }}
-          >
-            <span style={{ fontSize: '0.7rem', color: '#6b7280', padding: '0 6px', fontWeight: 600 }}>
-              Clima{weatherLoading ? '…' : ':'}
-            </span>
-            {WEATHER_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => setWeatherMode(opt.id)}
-                style={{
-                  background: weatherMode === opt.id ? 'rgba(56, 189, 248, 0.18)' : 'transparent',
-                  color: weatherMode === opt.id ? '#38bdf8' : '#9da3ae',
-                  fontWeight: weatherMode === opt.id ? 600 : 500,
-                  border: 'none',
-                  padding: '4px 9px',
-                  borderRadius: 6,
-                  fontSize: '0.74rem',
+                  backgroundColor: scope === opt.id ? theme.accentSoft : 'transparent',
+                  color: scope === opt.id ? theme.accent : theme.textSecondary,
                   cursor: 'pointer'
                 }}
               >
@@ -476,237 +528,449 @@ export default function App(): JSX.Element {
           </div>
 
           <button
-            onClick={() => setShowListPanel((v) => !v)}
+            onClick={() => setUiTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            aria-label="Alternar tema claro/escuro"
             style={{
-              background: showListPanel ? 'rgba(56, 189, 248, 0.18)' : 'rgba(13, 17, 28, 0.84)',
-              backdropFilter: 'blur(16px)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              color: showListPanel ? '#38bdf8' : '#f4f4f6',
-              borderRadius: 10,
-              padding: '6px 12px',
-              fontSize: '0.75rem',
-              fontWeight: 600,
+              width: 34,
+              height: 34,
+              borderRadius: '50%',
+              border: `1px solid ${theme.border}`,
+              backgroundColor: theme.bgElevated,
+              color: theme.textPrimary,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               cursor: 'pointer'
             }}
           >
-            Lista de Voos
+            {uiTheme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
 
-          <button
-            onClick={() =>
-              setFlyToCommand({
-                lat: STATION_COORDINATES.lat,
-                lon: STATION_COORDINATES.lon,
-                zoom: 9,
-                ts: Date.now()
-              })
-            }
-            style={{
-              background: 'rgba(13, 17, 28, 0.84)',
-              backdropFilter: 'blur(16px)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              color: '#9da3ae',
-              borderRadius: 10,
-              padding: '6px 10px',
-              fontSize: '0.75rem',
-              fontWeight: 500,
-              cursor: 'pointer'
-            }}
-          >
-            Porto DEE
-          </button>
-        </div>
-      )}
-
-      {/* LEGENDA METEOROLÓGICA FLUTUANTE */}
-      {viewMode === '2d' && weatherMode !== 'none' && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 64,
-            right: 14,
-            zIndex: 990,
-            background: 'rgba(13, 17, 28, 0.88)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 10,
-            padding: '8px 12px',
-            minWidth: 200
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', color: '#f4f4f6', fontWeight: 600, marginBottom: 5 }}>
-            <span>
-              {weatherMode === 'wind'
-                ? 'Vento (10m · km/h)'
-                : weatherMode === 'temperature'
-                ? 'Temperatura (°C)'
-                : 'Humidade Relativa (%)'}
-            </span>
-            <span style={{ color: '#6b7280', fontWeight: 500 }}>Open-Meteo</span>
-          </div>
           <div
             style={{
-              height: 6,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '5px 10px',
               borderRadius: 9999,
-              background:
-                weatherMode === 'wind'
-                  ? 'linear-gradient(90deg, #1e3a8a, #0ea5e9, #10b981, #f59e0b, #ef4444)'
-                  : weatherMode === 'temperature'
-                  ? 'linear-gradient(90deg, #2563eb, #06b6d4, #22c55e, #eab308, #ef4444)'
-                  : 'linear-gradient(90deg, #f59e0b, #10b981, #0ea5e9, #6366f1)'
+              backgroundColor: theme.bgElevated,
+              border: `1px solid ${theme.border}`,
+              fontSize: '0.73rem',
+              fontWeight: 600,
+              color: replayFrames ? theme.warning : isLive ? theme.success : theme.textMuted
             }}
-          />
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.65rem', color: '#9da3ae', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
-            {weatherMode === 'wind' ? (
-              <>
-                <span>0</span>
-                <span>25</span>
-                <span>50</span>
-                <span>100+ km/h</span>
-              </>
-            ) : weatherMode === 'temperature' ? (
-              <>
-                <span>-10°C</span>
-                <span>12°C</span>
-                <span>22°C</span>
-                <span>35°C+</span>
-              </>
-            ) : (
-              <>
-                <span>20%</span>
-                <span>50%</span>
-                <span>75%</span>
-                <span>95%+</span>
-              </>
-            )}
+          >
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: '50%',
+                backgroundColor: replayFrames ? theme.warning : isLive ? theme.success : theme.danger
+              }}
+            />
+            {replayFrames ? 'Replay' : isLive ? 'Ao Vivo' : 'Offline'}
           </div>
         </div>
-      )}
+      </header>
 
-      {/* VISTA CARTOGRÁFICA 2D OU RADAR 3D THREE.JS */}
-      {viewMode === '2d' ? (
-        <FlightRadarMap
-          aircraft={filteredAircraft}
-          selectedHex={selectedHex}
-          selectedDetails={selectedDetails}
-          weatherMode={weatherMode}
-          weatherGrid={weatherGrid}
-          flyToCommand={flyToCommand}
-          fitBoundsCommand={fitBoundsCommand}
-          onSelectAircraft={handleSelectAircraft}
-          onViewportChange={handleViewportChange}
-          onVisibleCountChange={setVisibleCount}
-        />
-      ) : (
-        <ThreeRadarScope aircraft={filteredAircraft} />
-      )}
-
-      {/* PAINEL LATERAL DE DETALHES DE VOO + ROTA + FOTO REAL */}
-      {selectedHex && (
-        <FlightDrawer
-          hex={selectedHex}
-          aircraft={selectedPlane}
-          details={selectedDetails}
-          loading={loadingDetails}
-          onClose={() => setSelectedHex(null)}
-          onFocusRoute={handleFocusRoute}
-        />
-      )}
-
-      {/* LISTA LATERAL DE VOOS E MODELOS DE AVIÃO */}
-      {showListPanel && (
-        <FlightListPanel
-          aircraft={filteredAircraft}
-          selectedHex={selectedHex}
-          onSelectFlight={(ac) => {
-            setSelectedHex(ac.hex);
-            if (typeof ac.lat === 'number' && typeof ac.lon === 'number') {
-              setFlyToCommand({ lat: ac.lat, lon: ac.lon, zoom: Math.max(viewport.zoom, 7), ts: Date.now() });
-            }
+      {/* CORPO PRINCIPAL: BARRA LATERAL (GMAIL/YOUTUBE) + ÁREA DE CONTEÚDO */}
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+        <nav
+          style={{
+            width: sidebarExpanded ? 210 : 68,
+            flexShrink: 0,
+            backgroundColor: theme.bgSurface,
+            borderRight: `1px solid ${theme.border}`,
+            display: 'flex',
+            flexDirection: 'column',
+            padding: '10px 8px',
+            gap: 4,
+            zIndex: 1050,
+            transition: 'width 0.16s ease'
           }}
-          onClose={() => setShowListPanel(false)}
-        />
-      )}
+        >
+          {navItems.map((item) => {
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveView(item.id)}
+                title={item.label}
+                style={{
+                  display: 'flex',
+                  flexDirection: sidebarExpanded ? 'row' : 'column',
+                  alignItems: 'center',
+                  justifyContent: sidebarExpanded ? 'flex-start' : 'center',
+                  gap: sidebarExpanded ? 12 : 4,
+                  padding: sidebarExpanded ? '10px 12px' : '10px 4px',
+                  borderRadius: 10,
+                  border: 'none',
+                  backgroundColor: active ? theme.accentSoft : 'transparent',
+                  color: active ? theme.accent : theme.textSecondary,
+                  fontWeight: active ? 600 : 500,
+                  cursor: 'pointer',
+                  textAlign: 'center'
+                }}
+              >
+                {item.icon}
+                <span style={{ fontSize: sidebarExpanded ? '0.84rem' : '0.62rem', lineHeight: 1.15 }}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
 
-      {/* FLOATING HUD INFERIOR */}
-      <footer
-        style={{
-          position: 'absolute',
-          bottom: 16,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 1000,
-          height: 38,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          background: 'rgba(13, 17, 28, 0.84)',
-          backdropFilter: 'blur(16px) saturate(110%)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 9999,
-          padding: '0 16px',
-          boxShadow: '0 4px 20px rgba(0, 0, 0, 0.35)',
-          fontSize: '0.78rem',
-          color: '#9da3ae',
-          whiteSpace: 'nowrap'
-        }}
-      >
-        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-          Em contacto:{' '}
-          <strong style={{ color: '#f4f4f6', fontWeight: 600 }}>
-            {(totalGlobal && totalGlobal > filteredAircraft.length ? totalGlobal : filteredAircraft.length).toLocaleString()}
-          </strong>
-          {viewMode === '2d' && (
-            <span style={{ color: '#6b7280' }}> ({visibleCount} no ecrã)</span>
+        {/* ÁREA CENTRAL */}
+        <main style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', minWidth: 0 }}>
+          {activeView === 'radar' && (
+            <>
+              {/* BARRA DE CHIPS DE FILTRO ESTILO GOOGLE MAPS / YOUTUBE */}
+              <div
+                style={{
+                  height: 46,
+                  flexShrink: 0,
+                  backgroundColor: theme.bgSurface,
+                  borderBottom: `1px solid ${theme.border}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '0 14px',
+                  gap: 12,
+                  overflowX: 'auto',
+                  zIndex: 1010
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: '0.73rem', fontWeight: 600, color: theme.textMuted, marginRight: 2 }}>
+                    Clima{weatherLoading ? '…' : ':'}
+                  </span>
+                  {WEATHER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      onClick={() => setWeatherMode(opt.id)}
+                      style={{
+                        border: `1px solid ${weatherMode === opt.id ? theme.accent : theme.border}`,
+                        backgroundColor: weatherMode === opt.id ? theme.accentSoft : theme.bgElevated,
+                        color: weatherMode === opt.id ? theme.accent : theme.textPrimary,
+                        borderRadius: 8,
+                        padding: '4px 10px',
+                        fontSize: '0.75rem',
+                        fontWeight: weatherMode === opt.id ? 600 : 500,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+
+                  <div style={{ width: 1, height: 18, backgroundColor: theme.border, margin: '0 4px' }} />
+
+                  {(['all', 'low', 'high'] as const).map((alt) => (
+                    <button
+                      key={alt}
+                      onClick={() => setAltitudeFilter(alt)}
+                      style={{
+                        border: `1px solid ${altitudeFilter === alt ? theme.accent : theme.border}`,
+                        backgroundColor: altitudeFilter === alt ? theme.accentSoft : theme.bgElevated,
+                        color: altitudeFilter === alt ? theme.accent : theme.textSecondary,
+                        borderRadius: 8,
+                        padding: '4px 9px',
+                        fontSize: '0.74rem',
+                        fontWeight: 500,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {alt === 'all' ? 'Altitudes: Todas' : alt === 'low' ? '< 10k ft' : '> 10k ft'}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <button
+                    onClick={handleToggleUserGps}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      border: `1px solid ${userLocation ? theme.success : theme.border}`,
+                      backgroundColor: userLocation ? 'rgba(52,168,83,0.14)' : theme.bgElevated,
+                      color: userLocation ? theme.success : theme.textPrimary,
+                      borderRadius: 8,
+                      padding: '4px 10px',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <LocateFixed size={13} /> GPS
+                  </button>
+
+                  <button
+                    onClick={() =>
+                      setFlyToCommand({
+                        lat: STATION_COORDINATES.lat,
+                        lon: STATION_COORDINATES.lon,
+                        zoom: 9,
+                        ts: Date.now()
+                      })
+                    }
+                    style={{
+                      border: `1px solid ${theme.border}`,
+                      backgroundColor: theme.bgElevated,
+                      color: theme.textPrimary,
+                      borderRadius: 8,
+                      padding: '4px 10px',
+                      fontSize: '0.74rem',
+                      fontWeight: 500,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Porto DEE
+                  </button>
+
+                  <span style={{ fontSize: '0.75rem', color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                    <strong style={{ color: theme.textPrimary }}>
+                      {(totalGlobal && totalGlobal > filteredAircraft.length ? totalGlobal : filteredAircraft.length).toLocaleString()}
+                    </strong>{' '}
+                    voos ({visibleCount} no ecrã)
+                  </span>
+                </div>
+              </div>
+
+              {/* CONTENTOR DO MAPA + DRAWER + LEGENDA + REPLAY */}
+              <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
+                <FlightRadarMap
+                  aircraft={filteredAircraft}
+                  selectedHex={selectedHex}
+                  selectedDetails={selectedDetails}
+                  weatherMode={weatherMode}
+                  weatherGrid={weatherGrid}
+                  rainTileUrl={rainTileUrl}
+                  theme={uiTheme}
+                  userLocation={userLocation}
+                  followSelected={followSelected}
+                  flyToCommand={flyToCommand}
+                  fitBoundsCommand={fitBoundsCommand}
+                  onSelectAircraft={(hex) => setSelectedHex(hex)}
+                  onViewportChange={handleViewportChange}
+                  onVisibleCountChange={setVisibleCount}
+                />
+
+                {selectedHex && (
+                  <FlightDrawer
+                    hex={selectedHex}
+                    aircraft={selectedPlane}
+                    details={selectedDetails}
+                    loading={loadingDetails}
+                    theme={theme}
+                    followSelected={followSelected}
+                    userLocation={userLocation}
+                    onToggleFollow={() => setFollowSelected((f) => !f)}
+                    onClose={() => setSelectedHex(null)}
+                    onFocusRoute={handleFocusRoute}
+                  />
+                )}
+
+                {weatherMode !== 'none' && weatherMode !== 'rain' && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: replayFrames ? 82 : 16,
+                      right: 54,
+                      zIndex: 990,
+                      backgroundColor: theme.bgSurface,
+                      border: `1px solid ${theme.border}`,
+                      borderRadius: 10,
+                      padding: '8px 12px',
+                      minWidth: 195,
+                      boxShadow: theme.shadow
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', fontWeight: 600, marginBottom: 4 }}>
+                      <span>
+                        {weatherMode === 'wind' ? 'Vento (km/h)' : weatherMode === 'temperature' ? 'Temperatura (°C)' : 'Humidade (%)'}
+                      </span>
+                      <span style={{ color: theme.textMuted }}>Open-Meteo</span>
+                    </div>
+                    <div
+                      style={{
+                        height: 6,
+                        borderRadius: 9999,
+                        background:
+                          weatherMode === 'wind'
+                            ? 'linear-gradient(90deg, #38bdf8, #22d3ee, #22c55e, #f59e0b, #ef4444)'
+                            : weatherMode === 'temperature'
+                            ? 'linear-gradient(90deg, #2563eb, #06b6d4, #22c55e, #eab308, #ef4444)'
+                            : 'linear-gradient(90deg, #f59e0b, #10b981, #0ea5e9, #6366f1)'
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* BARRA DE REPLAY ESTILO YOUTUBE PLAYER */}
+                {replayFrames && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: 14,
+                      left: '50%',
+                      transform: 'translateX(-50%)',
+                      zIndex: 1010,
+                      width: 'min(680px, calc(100% - 28px))',
+                      backgroundColor: theme.bgSurface,
+                      border: `1px solid ${theme.border}`,
+                      borderRadius: 12,
+                      padding: '10px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      boxShadow: theme.shadow
+                    }}
+                  >
+                    <button
+                      onClick={() => setReplayPlaying((p) => !p)}
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: '50%',
+                        border: 'none',
+                        backgroundColor: theme.accent,
+                        color: theme.accentText,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {replayPlaying ? <Pause size={16} /> : <Play size={16} />}
+                    </button>
+
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: theme.textSecondary, marginBottom: 4 }}>
+                        <span>{replayLabel}</span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {replayFrames[replayIdx]?.recorded_at
+                            ? new Date(replayFrames[replayIdx].recorded_at).toLocaleTimeString()
+                            : ''}{' '}
+                          ({replayIdx + 1}/{replayFrames.length})
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={Math.max(0, replayFrames.length - 1)}
+                        value={replayIdx}
+                        onChange={(e) => setReplayIdx(Number(e.target.value))}
+                        style={{ width: '100%', accentColor: theme.accent }}
+                      />
+                    </div>
+
+                    <button
+                      onClick={() => setReplaySpeed((s) => (s === 1 ? 5 : s === 5 ? 10 : 1))}
+                      style={{
+                        border: `1px solid ${theme.border}`,
+                        backgroundColor: theme.bgElevated,
+                        color: theme.textPrimary,
+                        borderRadius: 6,
+                        padding: '5px 9px',
+                        fontSize: '0.74rem',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {replaySpeed}x
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setReplayFrames(null);
+                        setReplayPlaying(false);
+                      }}
+                      style={{
+                        border: `1px solid ${theme.danger}`,
+                        backgroundColor: 'rgba(234,67,53,0.12)',
+                        color: theme.danger,
+                        borderRadius: 6,
+                        padding: '5px 10px',
+                        fontSize: '0.74rem',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Voltar ao Vivo
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
           )}
-        </span>
-        <div style={{ width: 1, height: 14, backgroundColor: 'rgba(255, 255, 255, 0.08)' }} />
-        <button
-          onClick={() => setAltitudeFilter('all')}
-          style={{
-            background: altitudeFilter === 'all' ? 'rgba(255, 255, 255, 0.12)' : 'transparent',
-            color: altitudeFilter === 'all' ? '#f4f4f6' : '#9da3ae',
-            fontWeight: altitudeFilter === 'all' ? 600 : 500,
-            border: 'none',
-            padding: '3px 8px',
-            borderRadius: 9999,
-            fontSize: '0.74rem',
-            cursor: 'pointer'
-          }}
-        >
-          Todos
-        </button>
-        <button
-          onClick={() => setAltitudeFilter('low')}
-          style={{
-            background: altitudeFilter === 'low' ? 'rgba(255, 255, 255, 0.12)' : 'transparent',
-            color: altitudeFilter === 'low' ? '#f4f4f6' : '#9da3ae',
-            fontWeight: altitudeFilter === 'low' ? 600 : 500,
-            border: 'none',
-            padding: '3px 8px',
-            borderRadius: 9999,
-            fontSize: '0.74rem',
-            cursor: 'pointer'
-          }}
-        >
-          &lt; 10k ft
-        </button>
-        <button
-          onClick={() => setAltitudeFilter('high')}
-          style={{
-            background: altitudeFilter === 'high' ? 'rgba(255, 255, 255, 0.12)' : 'transparent',
-            color: altitudeFilter === 'high' ? '#f4f4f6' : '#9da3ae',
-            fontWeight: altitudeFilter === 'high' ? 600 : 500,
-            border: 'none',
-            padding: '3px 8px',
-            borderRadius: 9999,
-            fontSize: '0.74rem',
-            cursor: 'pointer'
-          }}
-        >
-          &gt; 10k ft
-        </button>
-      </footer>
+
+          {activeView === 'radar3d' && (
+            <div style={{ flex: 1, position: 'relative' }}>
+              <Suspense
+                fallback={
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: theme.textSecondary }}>
+                    A carregar motor 3D Three.js...
+                  </div>
+                }
+              >
+                <ThreeRadarScope
+                  aircraft={filteredAircraft}
+                  selectedHex={selectedHex}
+                  theme={uiTheme}
+                  onSelectAircraft={(hex) => setSelectedHex(hex)}
+                />
+              </Suspense>
+              {selectedHex && (
+                <FlightDrawer
+                  hex={selectedHex}
+                  aircraft={selectedPlane}
+                  details={selectedDetails}
+                  loading={loadingDetails}
+                  theme={theme}
+                  followSelected={false}
+                  userLocation={userLocation}
+                  onToggleFollow={() => {}}
+                  onClose={() => setSelectedHex(null)}
+                />
+              )}
+            </div>
+          )}
+
+          {activeView === 'flights' && (
+            <FlightsTableView
+              aircraft={filteredAircraft}
+              selectedHex={selectedHex}
+              theme={theme}
+              onSelectFlight={(ac) => {
+                setSelectedHex(ac.hex);
+                setActiveView('radar');
+                if (typeof ac.lat === 'number' && typeof ac.lon === 'number') {
+                  setFlyToCommand({ lat: ac.lat, lon: ac.lon, zoom: Math.max(viewport.zoom, 7), ts: Date.now() });
+                }
+              }}
+            />
+          )}
+
+          {activeView === 'rf' && <RfAnalyticsView aircraft={activeSourceList} theme={theme} />}
+
+          {activeView === 'replay' && (
+            <ReplayView
+              theme={theme}
+              onStartReplay={(frames, label) => {
+                setReplayFrames(frames);
+                setReplayLabel(label);
+                setReplayIdx(0);
+                setReplayPlaying(true);
+                setActiveView('radar');
+              }}
+            />
+          )}
+        </main>
+      </div>
     </div>
   );
 }

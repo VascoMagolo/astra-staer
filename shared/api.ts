@@ -8,7 +8,10 @@ import {
   AircraftEnrichedDetails,
   ReceiverStation,
   FilterParams,
-  WeatherGridResponse
+  WeatherGridResponse,
+  WeatherReport,
+  RainRadarInfo,
+  SnapshotFrame
 } from './types';
 
 export class StaerApiClient {
@@ -93,6 +96,35 @@ export class StaerApiClient {
     if (!res.ok) {
       throw new Error(`Falha ao obter meteorologia: HTTP ${res.status}`);
     }
+    return res.json();
+  }
+
+  /**
+   * Obtém boletins METAR ao vivo de aeroportos (AviationWeather.gov)
+   */
+  async getMetar(icaos: string[]): Promise<WeatherReport[]> {
+    const clean = icaos.map((s) => s.trim().toUpperCase()).filter(Boolean);
+    if (!clean.length) return [];
+    const res = await fetch(`${this.baseUrl}/api/metar?ids=${encodeURIComponent(clean.join(','))}`);
+    if (!res.ok) return [];
+    return res.json();
+  }
+
+  /**
+   * Obtém URL de tiles do radar de chuva ao vivo (RainViewer)
+   */
+  async getRainRadar(): Promise<RainRadarInfo | null> {
+    const res = await fetch(`${this.baseUrl}/api/rain-radar`);
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  /**
+   * Obtém snapshots históricos gravados para Replay (UC09 / UC10)
+   */
+  async getSnapshots(limit: number = 30): Promise<SnapshotFrame[]> {
+    const res = await fetch(`${this.baseUrl}/api/snapshots?limit=${limit}`);
+    if (!res.ok) return [];
     return res.json();
   }
 }

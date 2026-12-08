@@ -1,11 +1,19 @@
 import { useState, useEffect } from 'react';
-import { AircraftTelemetry, AircraftEnrichedDetails } from '../../../shared/types';
+import { X, Crosshair, Route as RouteIcon, Navigation, CloudSun, Radio } from 'lucide-react';
+import { AircraftTelemetry, AircraftEnrichedDetails, WeatherReport } from '../../../shared/types';
+import { staerApi } from '../../../shared/api';
+import { haversineDistanceKm, kmToNauticalMiles, calculateAzimuthDeg } from '../../../shared/radioMath';
+import { ThemeTokens } from '../theme';
 
 interface Props {
   hex: string;
   aircraft?: AircraftTelemetry;
   details: AircraftEnrichedDetails | null;
   loading: boolean;
+  theme: ThemeTokens;
+  followSelected: boolean;
+  userLocation: { lat: number; lon: number } | null;
+  onToggleFollow: () => void;
   onClose: () => void;
   onFocusRoute?: () => void;
 }
@@ -15,14 +23,42 @@ export default function FlightDrawer({
   aircraft,
   details,
   loading,
+  theme,
+  followSelected,
+  userLocation,
+  onToggleFollow,
   onClose,
   onFocusRoute
 }: Props): JSX.Element {
   const [imgFailed, setImgFailed] = useState(false);
+  const [metarMap, setMetarMap] = useState<Record<string, WeatherReport>>({});
 
   useEffect(() => {
     setImgFailed(false);
   }, [hex, details?.photo?.image_url]);
+
+  // Busca automática de METAR ao vivo dos aeroportos de Origem e Destino (AviationWeather.gov)
+  useEffect(() => {
+    const icaos = [details?.route?.origin?.icao, details?.route?.destination?.icao].filter(
+      (s): s is string => Boolean(s && s.length >= 3)
+    );
+    if (!icaos.length) {
+      setMetarMap({});
+      return;
+    }
+    let cancelled = false;
+    staerApi.getMetar(icaos).then((list) => {
+      if (cancelled) return;
+      const map: Record<string, WeatherReport> = {};
+      list.forEach((m) => {
+        if (m.airport_icao) map[m.airport_icao.toUpperCase()] = m;
+      });
+      setMetarMap(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [details?.route?.origin?.icao, details?.route?.destination?.icao]);
 
   const meta = details?.metadata;
   const registration = meta?.registration || aircraft?.registration || '';
@@ -32,44 +68,71 @@ export default function FlightDrawer({
   const specificAircraft =
     manufacturer && rawModel && !rawModel.toLowerCase().includes(manufacturer.toLowerCase())
       ? `${manufacturer} ${rawModel}`
-      : rawModel || (typeCode ? `Tipo ICAO ${typeCode}` : 'A identificar aeronave...');
+      : rawModel || (typeCode ? `Tipo ICAO ${typeCode}` : 'A identificar modelo...');
   const operator =
-    meta?.operator || details?.route?.airline_name || aircraft?.operator || aircraft?.origin_country || 'Operador privado / N/D';
+    meta?.operator || details?.route?.airline_name || aircraft?.operator || aircraft?.origin_country || 'Operador privado';
 
   const origin = details?.route?.origin;
   const dest = details?.route?.destination;
   const hasRoute = Boolean(origin && dest);
+  const origMetar = origin?.icao ? metarMap[origin.icao.toUpperCase()] : undefined;
+  const destMetar = dest?.icao ? metarMap[dest.icao.toUpperCase()] : undefined;
 
   const photoUrl = !imgFailed ? details?.photo?.image_url : null;
+  const isEmergency = Boolean(aircraft?.squawk && ['7700', '7600', '7500'].includes(aircraft.squawk));
+
+  // Distância e Azimute até à Posição GPS do Utilizador (US05)
+  let userDistNm: number | null = null;
+  let userAzimuth: number | null = null;
+  if (userLocation && aircraft && typeof aircraft.lat === 'number' && typeof aircraft.lon === 'number') {
+    const km = haversineDistanceKm(userLocation.lat, userLocation.lon, aircraft.lat, aircraft.lon);
+    userDistNm = Math.round(kmToNauticalMiles(km) * 10) / 10;
+    userAzimuth = Math.round(calculateAzimuthDeg(userLocation.lat, userLocation.lon, aircraft.lat, aircraft.lon));
+  }
+
+  // Pontos para o mini-gráfico de perfil de altitude
+  const trailPts = (details?.trail || []).filter((t) => typeof t.alt === 'number');
+  let sparklinePath = '';
+  if (trailPts.length >= 2) {
+    const alts = trailPts.map((p) => p.alt as number);
+    const minA = Math.min(...alts);
+    const maxA = Math.max(...alts);
+    const span = Math.max(100, maxA - minA);
+    sparklinePath = alts
+      .map((a, i) => {
+        const x = (i / (alts.length - 1)) * 290;
+        const y = 36 - ((a - minA) / span) * 28;
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  }
 
   return (
     <aside
       style={{
         position: 'absolute',
-        top: 76,
-        left: 14,
-        width: 356,
-        maxHeight: 'calc(100vh - 96px)',
+        top: 12,
+        left: 12,
+        bottom: 12,
+        width: 368,
         zIndex: 1000,
-        background: 'rgba(13, 17, 28, 0.88)',
-        backdropFilter: 'blur(20px) saturate(110%)',
-        WebkitBackdropFilter: 'blur(20px) saturate(110%)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        borderRadius: 14,
-        boxShadow: '0 16px 40px rgba(0, 0, 0, 0.55)',
+        backgroundColor: theme.bgSurface,
+        border: `1px solid ${theme.border}`,
+        borderRadius: 12,
+        boxShadow: theme.shadow,
         display: 'flex',
         flexDirection: 'column',
         overflowY: 'auto'
       }}
     >
-      {/* FOTOGRAFIA REAL DA AERONAVE (SEM FOTOS ERRADAS DE STOCK) */}
+      {/* FOTO REAL DA AERONAVE */}
       <div
         style={{
           position: 'relative',
           width: '100%',
-          height: 175,
-          backgroundColor: '#0c101d',
-          borderBottom: '1px solid rgba(255,255,255,0.08)',
+          height: 180,
+          backgroundColor: theme.bgElevated,
+          borderBottom: `1px solid ${theme.border}`,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -78,12 +141,7 @@ export default function FlightDrawer({
         }}
       >
         {loading && !photoUrl ? (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, color: '#6b7280', fontSize: '0.76rem' }}>
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" style={{ opacity: 0.45 }}>
-              <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" />
-            </svg>
-            <span>A procurar registo fotográfico real...</span>
-          </div>
+          <div style={{ color: theme.textMuted, fontSize: '0.8rem' }}>A procurar registo fotográfico real...</div>
         ) : photoUrl ? (
           <img
             src={photoUrl}
@@ -92,68 +150,32 @@ export default function FlightDrawer({
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         ) : (
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              padding: 16,
-              textAlign: 'center',
-              background: 'radial-gradient(circle at center, rgba(56,189,248,0.08) 0%, rgba(12,16,29,1) 75%)',
-              width: '100%',
-              height: '100%'
-            }}
-          >
-            <svg width="42" height="42" viewBox="0 0 24 24" fill="#38bdf8" style={{ opacity: 0.55 }}>
-              <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" />
-            </svg>
-            <span style={{ fontSize: '0.74rem', color: '#9da3ae' }}>
-              Sem fotografia pública registada para {registration || hex.toUpperCase()}
-            </span>
+          <div style={{ textAlign: 'center', padding: 16, color: theme.textSecondary, fontSize: '0.78rem' }}>
+            Sem fotografia pública registada para {registration || hex.toUpperCase()}
           </div>
         )}
 
         <button
           onClick={onClose}
-          aria-label="Fechar"
+          aria-label="Fechar painel"
           style={{
             position: 'absolute',
             top: 10,
             right: 10,
-            width: 26,
-            height: 26,
+            width: 30,
+            height: 30,
             borderRadius: '50%',
-            border: '1px solid rgba(255,255,255,0.14)',
-            background: 'rgba(9, 12, 21, 0.72)',
+            border: 'none',
+            backgroundColor: 'rgba(15, 15, 15, 0.72)',
             color: '#fff',
-            fontSize: '0.82rem',
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center'
           }}
         >
-          ✕
+          <X size={16} />
         </button>
-
-        {photoUrl && details?.photo && (
-          <div
-            style={{
-              position: 'absolute',
-              bottom: 6,
-              left: 8,
-              fontSize: '0.65rem',
-              color: 'rgba(255, 255, 255, 0.85)',
-              background: 'rgba(9, 12, 21, 0.72)',
-              padding: '2px 7px',
-              borderRadius: 4
-            }}
-          >
-            Foto: {details.photo.photographer} ({details.photo.source || 'Planespotters'})
-          </div>
-        )}
 
         {typeCode && (
           <div
@@ -161,59 +183,139 @@ export default function FlightDrawer({
               position: 'absolute',
               top: 10,
               left: 10,
-              fontSize: '0.7rem',
+              fontSize: '0.72rem',
               fontWeight: 700,
               fontFamily: 'monospace',
-              color: '#090c15',
-              background: '#38bdf8',
-              padding: '2px 7px',
-              borderRadius: 5
+              backgroundColor: theme.accent,
+              color: theme.accentText,
+              padding: '3px 8px',
+              borderRadius: 6
             }}
           >
             {typeCode}
           </div>
         )}
+
+        {photoUrl && details?.photo && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 6,
+              left: 8,
+              fontSize: '0.66rem',
+              color: '#f1f3f4',
+              backgroundColor: 'rgba(15, 15, 15, 0.72)',
+              padding: '2px 7px',
+              borderRadius: 4
+            }}
+          >
+            Foto: {details.photo.photographer}
+          </div>
+        )}
       </div>
 
-      {/* METADADOS DA AERONAVE ESPECÍFICA E ROTA */}
-      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 13 }}>
+      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {/* ALERTA EMERGÊNCIA */}
+        {isEmergency && (
+          <div
+            style={{
+              backgroundColor: 'rgba(234, 67, 53, 0.14)',
+              border: `1px solid ${theme.danger}`,
+              color: theme.danger,
+              padding: '8px 12px',
+              borderRadius: 8,
+              fontSize: '0.78rem',
+              fontWeight: 600
+            }}
+          >
+            Alerta Squawk {aircraft?.squawk} ativo nesta aeronave
+          </div>
+        )}
+
+        {/* CABEÇALHO DO VOO + AÇÕES */}
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-            <h2 style={{ margin: 0, color: '#f4f4f6', fontSize: '1.3rem', fontWeight: 700, letterSpacing: '-0.03em' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <h2 style={{ margin: 0, color: theme.textPrimary, fontSize: '1.35rem', fontWeight: 700 }}>
               {aircraft?.callsign || hex.toUpperCase()}
             </h2>
             {registration && (
               <span
                 style={{
-                  color: '#38bdf8',
+                  color: theme.accent,
                   fontSize: '0.78rem',
                   fontFamily: 'monospace',
                   fontWeight: 600,
-                  background: 'rgba(56, 189, 248, 0.1)',
-                  border: '1px solid rgba(56, 189, 248, 0.25)',
-                  padding: '2px 6px',
-                  borderRadius: 5
+                  backgroundColor: theme.accentSoft,
+                  padding: '3px 8px',
+                  borderRadius: 6
                 }}
               >
                 {registration}
               </span>
             )}
           </div>
-
-          <div style={{ color: '#e5e7eb', fontSize: '0.86rem', fontWeight: 600, marginTop: 4 }}>
+          <div style={{ color: theme.textPrimary, fontSize: '0.88rem', fontWeight: 600, marginTop: 4 }}>
             {specificAircraft}
           </div>
-          <div style={{ color: '#9da3ae', fontSize: '0.76rem', marginTop: 2 }}>
+          <div style={{ color: theme.textSecondary, fontSize: '0.78rem', marginTop: 2 }}>
             {operator}
             {meta?.country ? ` · ${meta.country}` : ''}
           </div>
+
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button
+              onClick={onToggleFollow}
+              style={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                padding: '7px 10px',
+                borderRadius: 8,
+                border: `1px solid ${followSelected ? theme.accent : theme.border}`,
+                backgroundColor: followSelected ? theme.accentSoft : theme.bgElevated,
+                color: followSelected ? theme.accent : theme.textPrimary,
+                fontSize: '0.78rem',
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              <Crosshair size={14} />
+              {followSelected ? 'A Seguir' : 'Seguir Avião'}
+            </button>
+
+            {hasRoute && onFocusRoute && (
+              <button
+                onClick={onFocusRoute}
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.bgElevated,
+                  color: theme.textPrimary,
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                <RouteIcon size={14} />
+                Ver Rota Toda
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* CARTÃO DE ROTA DINÂMICA */}
+        {/* ROTA + METAR AO VIVO */}
         <div
           style={{
-            background: 'rgba(255, 255, 255, 0.03)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
+            backgroundColor: theme.bgElevated,
+            border: `1px solid ${theme.border}`,
             borderRadius: 10,
             padding: '12px 14px'
           }}
@@ -221,147 +323,144 @@ export default function FlightDrawer({
           {hasRoute ? (
             <>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', maxWidth: '38%' }}>
-                  <span style={{ fontSize: '1.15rem', fontWeight: 700, color: '#38bdf8', letterSpacing: '0.02em' }}>
+                <div style={{ maxWidth: '40%' }}>
+                  <div style={{ fontSize: '1.15rem', fontWeight: 700, color: theme.accent }}>
                     {origin?.iata || origin?.icao || 'ORIG'}
-                  </span>
-                  <span style={{ fontSize: '0.7rem', color: '#9da3ae', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: theme.textSecondary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {origin?.municipality || origin?.name || origin?.icao}
-                  </span>
+                  </div>
                 </div>
-
-                <div style={{ fontSize: '0.75rem', color: '#6b7280', display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span>───</span>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="#f59e0b">
-                    <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" />
-                  </svg>
-                  <span>───</span>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', textAlign: 'right', maxWidth: '38%' }}>
-                  <span style={{ fontSize: '1.15rem', fontWeight: 700, color: '#f59e0b', letterSpacing: '0.02em' }}>
+                <span style={{ color: theme.textMuted, fontSize: '0.75rem' }}>──────</span>
+                <div style={{ textAlign: 'right', maxWidth: '40%' }}>
+                  <div style={{ fontSize: '1.15rem', fontWeight: 700, color: theme.warning }}>
                     {dest?.iata || dest?.icao || 'DEST'}
-                  </span>
-                  <span style={{ fontSize: '0.7rem', color: '#9da3ae', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: theme.textSecondary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {dest?.municipality || dest?.name || dest?.icao}
-                  </span>
+                  </div>
                 </div>
               </div>
 
-              {onFocusRoute && (
-                <button
-                  onClick={onFocusRoute}
-                  style={{
-                    marginTop: 10,
-                    width: '100%',
-                    padding: '6px 10px',
-                    borderRadius: 7,
-                    border: '1px solid rgba(56, 189, 248, 0.3)',
-                    background: 'rgba(56, 189, 248, 0.1)',
-                    color: '#38bdf8',
-                    fontSize: '0.74rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Enquadrar Rota Completa no Mapa
-                </button>
+              {(origMetar || destMetar) && (
+                <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${theme.border}`, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.68rem', fontWeight: 600, color: theme.textMuted }}>
+                    <CloudSun size={12} /> METAR Aeroportos (AviationWeather)
+                  </div>
+                  {origMetar && (
+                    <div style={{ fontSize: '0.72rem', color: theme.textSecondary }}>
+                      <strong style={{ color: theme.textPrimary }}>{origMetar.airport_icao}:</strong>{' '}
+                      {origMetar.temp_c !== null && origMetar.temp_c !== undefined ? `${origMetar.temp_c}°C` : ''} ·{' '}
+                      {origMetar.wind_speed_kt !== null && origMetar.wind_speed_kt !== undefined ? `${origMetar.wind_dir ?? 'VRB'}°/${origMetar.wind_speed_kt}kt` : ''} ·{' '}
+                      {origMetar.qnh_hpa ? `QNH ${origMetar.qnh_hpa}` : ''}
+                    </div>
+                  )}
+                  {destMetar && (
+                    <div style={{ fontSize: '0.72rem', color: theme.textSecondary }}>
+                      <strong style={{ color: theme.textPrimary }}>{destMetar.airport_icao}:</strong>{' '}
+                      {destMetar.temp_c !== null && destMetar.temp_c !== undefined ? `${destMetar.temp_c}°C` : ''} ·{' '}
+                      {destMetar.wind_speed_kt !== null && destMetar.wind_speed_kt !== undefined ? `${destMetar.wind_dir ?? 'VRB'}°/${destMetar.wind_speed_kt}kt` : ''} ·{' '}
+                      {destMetar.qnh_hpa ? `QNH ${destMetar.qnh_hpa}` : ''}
+                    </div>
+                  )}
+                </div>
               )}
             </>
           ) : (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem', color: '#9da3ae' }}>
-              <span>{loading ? 'A consultar plano de voo...' : 'Rota comercial não publicada'}</span>
-              <span style={{ color: '#22c55e', fontSize: '0.7rem' }}>
-                Trajeto ativo no mapa
-              </span>
+            <div style={{ fontSize: '0.76rem', color: theme.textSecondary }}>
+              {loading ? 'A consultar plano de voo...' : 'Rota comercial não publicada · Trajeto desenhado no mapa'}
             </div>
           )}
         </div>
 
-        {/* TELEMETRIA ATMOSFÉRICA EM ALTITUDE (QUANDO DISPONÍVEL VIA ADS-B) */}
-        {(aircraft?.oat_c !== null && aircraft?.oat_c !== undefined) ||
-        (aircraft?.wind_speed_kt !== null && aircraft?.wind_speed_kt !== undefined) ||
-        (aircraft?.mach !== null && aircraft?.mach !== undefined) ? (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
-            <div style={{ background: 'rgba(56, 189, 248, 0.05)', border: '1px solid rgba(56, 189, 248, 0.15)', borderRadius: 6, padding: '6px 8px' }}>
-              <div style={{ fontSize: '0.62rem', textTransform: 'uppercase', color: '#9da3ae' }}>Vento Voo</div>
-              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums' }}>
-                {aircraft?.wind_speed_kt !== null && aircraft?.wind_speed_kt !== undefined ? `${aircraft.wind_speed_kt} kt` : '—'}
-              </div>
+        {/* PERFIL DE ALTITUDE (SPARKLINE SVG) */}
+        {sparklinePath && (
+          <div
+            style={{
+              backgroundColor: theme.bgElevated,
+              border: `1px solid ${theme.border}`,
+              borderRadius: 10,
+              padding: '10px 12px'
+            }}
+          >
+            <div style={{ fontSize: '0.7rem', fontWeight: 600, color: theme.textSecondary, marginBottom: 4 }}>
+              Perfil de Altitude Recente ({trailPts.length} pontos)
             </div>
-            <div style={{ background: 'rgba(56, 189, 248, 0.05)', border: '1px solid rgba(56, 189, 248, 0.15)', borderRadius: 6, padding: '6px 8px' }}>
-              <div style={{ fontSize: '0.62rem', textTransform: 'uppercase', color: '#9da3ae' }}>Temp. Ext.</div>
-              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums' }}>
-                {aircraft?.oat_c !== null && aircraft?.oat_c !== undefined ? `${aircraft.oat_c}°C` : '—'}
-              </div>
-            </div>
-            <div style={{ background: 'rgba(56, 189, 248, 0.05)', border: '1px solid rgba(56, 189, 248, 0.15)', borderRadius: 6, padding: '6px 8px' }}>
-              <div style={{ fontSize: '0.62rem', textTransform: 'uppercase', color: '#9da3ae' }}>Mach</div>
-              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums' }}>
-                {aircraft?.mach !== null && aircraft?.mach !== undefined ? `M ${aircraft.mach}` : '—'}
-              </div>
-            </div>
+            <svg viewBox="0 0 290 42" style={{ width: '100%', height: 42, display: 'block' }}>
+              <path d={sparklinePath} fill="none" stroke={theme.success} strokeWidth="2" strokeLinecap="round" />
+            </svg>
           </div>
-        ) : null}
+        )}
 
-        {/* GRELHA TABULAR DE TELEMETRIA */}
+        {/* DISTÂNCIA AO UTILIZADOR (US05 GPS) */}
+        {userDistNm !== null && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              backgroundColor: 'rgba(52, 168, 83, 0.1)',
+              border: `1px solid ${theme.success}`,
+              borderRadius: 8,
+              padding: '8px 12px',
+              fontSize: '0.76rem'
+            }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: theme.success, fontWeight: 600 }}>
+              <Navigation size={13} /> Distância até si (GPS)
+            </span>
+            <strong style={{ color: theme.textPrimary, fontVariantNumeric: 'tabular-nums' }}>
+              {userDistNm} NM · Azimute {userAzimuth}°
+            </strong>
+          </div>
+        )}
+
+        {/* GRELHA DE TELEMETRIA */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 6, padding: '8px 10px' }}>
-            <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#6b7280', fontWeight: 500 }}>Altitude</div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
-              {typeof aircraft?.altitude === 'number' ? `${aircraft.altitude.toLocaleString()} ft` : '—'}
+          {[
+            { label: 'Altitude', val: typeof aircraft?.altitude === 'number' ? `${aircraft.altitude.toLocaleString()} ft` : '—' },
+            { label: 'Velocidade Solo', val: typeof aircraft?.speed === 'number' ? `${aircraft.speed} kt` : '—' },
+            { label: 'Rumo', val: typeof aircraft?.track === 'number' ? `${aircraft.track}°` : '—' },
+            { label: 'Taxa Vertical', val: aircraft?.vert_rate ? `${aircraft.vert_rate > 0 ? '+' : ''}${aircraft.vert_rate} ft/m` : '0 ft/m' },
+            { label: 'Distância DEE', val: aircraft?.distance_nm ? `${aircraft.distance_nm} NM` : 'Fora DEE' },
+            { label: 'Sinal / Fonte', val: aircraft?.source === 'rx_dee' ? `${aircraft.rssi} dBFS` : aircraft?.source || '—' },
+            { label: 'Squawk SSR', val: aircraft?.squawk || '—' },
+            { label: 'ICAO Hex', val: hex.toUpperCase(), mono: true }
+          ].map((item) => (
+            <div
+              key={item.label}
+              style={{
+                backgroundColor: theme.bgElevated,
+                border: `1px solid ${theme.border}`,
+                borderRadius: 8,
+                padding: '8px 10px'
+              }}
+            >
+              <div style={{ fontSize: '0.67rem', textTransform: 'uppercase', color: theme.textMuted, fontWeight: 600 }}>
+                {item.label}
+              </div>
+              <div
+                style={{
+                  fontSize: '0.92rem',
+                  fontWeight: 600,
+                  color: theme.textPrimary,
+                  fontFamily: item.mono ? 'monospace' : 'inherit',
+                  fontVariantNumeric: 'tabular-nums',
+                  marginTop: 2
+                }}
+              >
+                {item.val}
+              </div>
             </div>
-          </div>
-
-          <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 6, padding: '8px 10px' }}>
-            <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#6b7280', fontWeight: 500 }}>Velocidade Solo</div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
-              {typeof aircraft?.speed === 'number' ? `${aircraft.speed} kt` : '—'}
-            </div>
-          </div>
-
-          <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 6, padding: '8px 10px' }}>
-            <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#6b7280', fontWeight: 500 }}>Rumo Verdadeiro</div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
-              {typeof aircraft?.track === 'number' ? `${aircraft.track}°` : '—'}
-            </div>
-          </div>
-
-          <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 6, padding: '8px 10px' }}>
-            <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#6b7280', fontWeight: 500 }}>Taxa Vertical</div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
-              {aircraft?.vert_rate ? `${aircraft.vert_rate > 0 ? '+' : ''}${aircraft.vert_rate} ft/m` : '0 ft/m'}
-            </div>
-          </div>
-
-          <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 6, padding: '8px 10px' }}>
-            <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#6b7280', fontWeight: 500 }}>Distância Antena</div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
-              {aircraft?.distance_nm ? `${aircraft.distance_nm} NM` : 'Fora cobertura DEE'}
-            </div>
-          </div>
-
-          <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 6, padding: '8px 10px' }}>
-            <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#6b7280', fontWeight: 500 }}>Sinal RSSI</div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
-              {aircraft?.source === 'rx_dee' ? `${aircraft.rssi} dBFS` : aircraft?.source || '—'}
-            </div>
-          </div>
-
-          <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 6, padding: '8px 10px' }}>
-            <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#6b7280', fontWeight: 500 }}>Squawk SSR</div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#f4f4f6', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
-              {aircraft?.squawk || '—'}
-            </div>
-          </div>
-
-          <div style={{ background: 'rgba(255, 255, 255, 0.025)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 6, padding: '8px 10px' }}>
-            <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: '#6b7280', fontWeight: 500 }}>Endereço ICAO</div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 600, color: '#f4f4f6', fontFamily: 'monospace', marginTop: 2 }}>
-              {hex.toUpperCase()}
-            </div>
-          </div>
+          ))}
         </div>
+
+        {aircraft?.source === 'rx_dee' && typeof aircraft.p_norm === 'number' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.73rem', color: theme.textSecondary }}>
+            <Radio size={13} color={theme.success} />
+            P_norm DEE: <strong style={{ color: theme.textPrimary }}>{aircraft.p_norm} dB</strong> · Elevação {aircraft.elevation ?? '—'}°
+          </div>
+        )}
       </div>
     </aside>
   );

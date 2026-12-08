@@ -730,6 +730,120 @@ async def get_weather_grid(
     weather_cache[key] = {"ts": now_ts, "data": payload}
     return payload
 
+
+@app.get("/api/metar")
+async def get_metar(ids: str = "LPPR,LPPT"):
+    """Boletins METAR ao vivo via AviationWeather.gov (sem API key)."""
+    clean = [s.strip().upper() for s in ids.split(",") if s.strip().isalnum()][:6]
+    if not clean:
+        return []
+    try:
+        async with httpx.AsyncClient(timeout=4.0, headers={"User-Agent": CONTACT_UA}) as client:
+            r = await client.get(f"https://aviationweather.gov/api/data/metar?ids={','.join(clean)}&format=json")
+            if r.status_code != 200:
+                return []
+            raw = r.json()
+            if not isinstance(raw, list):
+                return []
+            return [
+                {
+                    "airport_icao": m.get("icaoId"),
+                    "name": m.get("name"),
+                    "metar_raw": m.get("rawOb", ""),
+                    "temp_c": m.get("temp"),
+                    "dewp_c": m.get("dewp"),
+                    "wind_dir": m.get("wdir"),
+                    "wind_speed_kt": m.get("wspd"),
+                    "qnh_hpa": m.get("altim"),
+                    "visib": str(m.get("visib")) if m.get("visib") is not None else None,
+                    "observed_at": m.get("reportTime", datetime.now(timezone.utc).isoformat())
+                }
+                for m in raw
+            ]
+    except Exception:
+        return []
+
+
+@app.get("/api/rain-radar")
+async def get_rain_radar():
+    """Obtém URL de tiles de precipitação ao vivo (RainViewer, sem chave)."""
+    try:
+        async with httpx.AsyncClient(timeout=4.0, headers={"User-Agent": CONTACT_UA}) as client:
+            r = await client.get("https://api.rainviewer.com/public/weather-maps.json")
+            if r.status_code != 200:
+                return None
+            data = r.json()
+            past = (data.get("radar") or {}).get("past") or []
+            if not past or not data.get("host"):
+                return None
+            latest = past[-1]
+            return {
+                "tile_url": f"{data['host']}{latest['path']}/256/{{z}}/{{x}}/{{y}}/2/1_1.png",
+                "timestamp": latest["time"]
+            }
+    except Exception:
+        return None
+
+
+@app.get("/api/snapshots")
+def get_snapshots(limit: int = 25):
+    """Extrai snapshots temporais da base de dados SQLite local para Replay (UC09 / UC10)."""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT substr(recorded_at, 1, 16) as bucket, MAX(recorded_at) as ts
+        FROM positions
+        GROUP BY bucket
+        ORDER BY bucket DESC
+        LIMIT ?
+    """, (min(60, max(5, limit)),))
+    buckets = cursor.fetchall()
+
+    frames = []
+    for bucket, ts in reversed(buckets):
+        cursor.execute("""
+            SELECT p.hex, a.callsign, p.lat, p.lon, p.altitude_baro, p.speed, p.track,
+                   p.vertical_rate, p.squawk, p.rssi, p.distance_km, p.azimuth_deg, p.elevation_deg, p.p_norm,
+                   a.model, a.type_code, a.registration
+            FROM positions p
+            LEFT JOIN aircraft a ON a.hex = p.hex
+            WHERE substr(p.recorded_at, 1, 16) = ?
+            GROUP BY p.hex
+        """, (bucket,))
+        rows = cursor.fetchall()
+        ac_list = [
+            {
+                "hex": r[0],
+                "callsign": r[1],
+                "lat": r[2],
+                "lon": r[3],
+                "altitude": r[4],
+                "speed": r[5],
+                "track": r[6],
+                "vert_rate": r[7],
+                "squawk": r[8],
+                "rssi": r[9],
+                "distance_km": r[10],
+                "distance_nm": round(r[10] * 0.539957, 1) if r[10] else None,
+                "azimuth": r[11],
+                "elevation": r[12],
+                "p_norm": r[13],
+                "model": r[14],
+                "type_code": r[15],
+                "registration": r[16],
+                "source": "replay"
+            }
+            for r in rows
+        ]
+        frames.append({
+            "id": bucket,
+            "recorded_at": ts,
+            "aircraft_count": len(ac_list),
+            "aircraft": ac_list
+        })
+    conn.close()
+    return frames
+
 # Rota para ficheiro estático principal
 @app.get("/")
 def serve_index():

@@ -9,6 +9,7 @@ import {
 } from '../../../shared/types';
 import { STATION_COORDINATES, buildGreatCircleArc } from '../../../shared/radioMath';
 import { WeatherCanvasController } from './WeatherOverlay';
+import { UiTheme } from '../theme';
 
 export interface MapViewport {
   lat: number;
@@ -26,6 +27,10 @@ interface Props {
   selectedDetails: AircraftEnrichedDetails | null;
   weatherMode: WeatherLayerMode;
   weatherGrid: WeatherGridResponse | null;
+  rainTileUrl: string | null;
+  theme: UiTheme;
+  userLocation: { lat: number; lon: number } | null;
+  followSelected: boolean;
   flyToCommand: { lat: number; lon: number; zoom: number; ts: number } | null;
   fitBoundsCommand: { bounds: [[number, number], [number, number]]; ts: number } | null;
   onSelectAircraft: (hex: string) => void;
@@ -34,6 +39,7 @@ interface Props {
 }
 
 const MAX_RENDERED_MARKERS = 420;
+const EMERGENCY_SQUAWKS = new Set(['7700', '7600', '7500']);
 
 export default function FlightRadarMap({
   aircraft,
@@ -41,6 +47,10 @@ export default function FlightRadarMap({
   selectedDetails,
   weatherMode,
   weatherGrid,
+  rainTileUrl,
+  theme,
+  userLocation,
+  followSelected,
   flyToCommand,
   fitBoundsCommand,
   onSelectAircraft,
@@ -49,19 +59,22 @@ export default function FlightRadarMap({
 }: Props): JSX.Element {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const baseTileRef = useRef<L.TileLayer | null>(null);
+  const refTileRef = useRef<L.TileLayer | null>(null);
+  const rainTileRef = useRef<L.TileLayer | null>(null);
+  const userMarkerRef = useRef<L.Marker | null>(null);
   const markersRef = useRef<{ [hex: string]: L.Marker }>({});
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const weatherCtrlRef = useRef<WeatherCanvasController | null>(null);
   const liveTrailRef = useRef<{ [hex: string]: [number, number][] }>({});
   const [viewportTick, setViewportTick] = useState(0);
 
-  // Refs para callbacks estáveis
   const onSelectRef = useRef(onSelectAircraft);
   onSelectRef.current = onSelectAircraft;
   const onViewportRef = useRef(onViewportChange);
   onViewportRef.current = onViewportChange;
 
-  // 1. Inicialização do mapa Leaflet + camada meteorológica + camada de rotas
+  // 1. Inicialização do mapa Leaflet
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
@@ -81,28 +94,25 @@ export default function FlightRadarMap({
       attributionControl: false
     });
 
-    L.tileLayer(
+    const baseLayer = L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      {
-        maxZoom: 16,
-        attribution: 'Esri, HERE, Garmin, &copy; OpenStreetMap contributors'
-      }
+      { maxZoom: 16 }
     ).addTo(map);
 
-    L.tileLayer(
+    const refLayer = L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-      {
-        maxZoom: 16,
-        opacity: 0.85
-      }
+      { maxZoom: 16, opacity: 0.85 }
     ).addTo(map);
+
+    baseTileRef.current = baseLayer;
+    refTileRef.current = refLayer;
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
-    // Estação Terrestre DEE / ISEP + anéis de cobertura rádio
+    // Estação DEE / ISEP
     const antennaIcon = L.divIcon({
       className: 'antenna-marker',
-      html: `<div style="background: #38bdf8; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 12px rgba(56,189,248,0.8);"></div>`,
+      html: `<div style="background:#1a73e8; width:12px; height:12px; border-radius:50%; border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,0.6);"></div>`,
       iconSize: [12, 12],
       iconAnchor: [6, 6]
     });
@@ -114,11 +124,11 @@ export default function FlightRadarMap({
     [25, 50, 100].forEach((nm) => {
       L.circle([STATION_COORDINATES.lat, STATION_COORDINATES.lon], {
         radius: nm * nmToMeters,
-        color: '#0284c7',
+        color: '#1a73e8',
         weight: 1,
         dashArray: '4, 8',
         fill: false,
-        opacity: 0.45
+        opacity: 0.4
       }).addTo(map);
     });
 
@@ -148,7 +158,7 @@ export default function FlightRadarMap({
         map.invalidateSize();
         emitViewport();
       } catch (_) {}
-    }, 150);
+    }, 120);
 
     return () => {
       clearTimeout(timer);
@@ -172,10 +182,70 @@ export default function FlightRadarMap({
     };
   }, []);
 
-  // 2. Sincronização de comandos de navegação (voar para ponto / focar rota)
+  // 2. Alternância automática de Cartografia (Dark / Light) estilo Google Maps / YouTube
+  useEffect(() => {
+    if (!baseTileRef.current || !refTileRef.current) return;
+    if (theme === 'light') {
+      baseTileRef.current.setUrl(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      );
+      refTileRef.current.setUrl(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
+      );
+    } else {
+      baseTileRef.current.setUrl(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      );
+      refTileRef.current.setUrl(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
+      );
+    }
+  }, [theme]);
+
+  // 3. Camada de Radar de Chuva (RainViewer) quando weatherMode === 'rain'
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (rainTileRef.current) {
+      rainTileRef.current.remove();
+      rainTileRef.current = null;
+    }
+
+    if (weatherMode === 'rain' && rainTileUrl) {
+      rainTileRef.current = L.tileLayer(rainTileUrl, {
+        maxZoom: 16,
+        opacity: 0.65,
+        zIndex: 350
+      }).addTo(map);
+    }
+  }, [weatherMode, rainTileUrl]);
+
+  // 4. Localização GPS do Utilizador (US05)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (userMarkerRef.current) {
+      userMarkerRef.current.remove();
+      userMarkerRef.current = null;
+    }
+    if (userLocation) {
+      const icon = L.divIcon({
+        className: 'user-gps-marker',
+        html: `<div style="background:#34a853; width:14px; height:14px; border-radius:50%; border:2.5px solid #fff; box-shadow:0 0 0 4px rgba(52,168,83,0.28);"></div>`,
+        iconSize: [14, 14],
+        iconAnchor: [7, 7]
+      });
+      userMarkerRef.current = L.marker([userLocation.lat, userLocation.lon], { icon })
+        .bindTooltip('A Minha Localização (GPS)', { direction: 'top' })
+        .addTo(map);
+    }
+  }, [userLocation]);
+
+  // 5. Comandos de Navegação
   useEffect(() => {
     if (!mapRef.current || !flyToCommand) return;
-    mapRef.current.flyTo([flyToCommand.lat, flyToCommand.lon], flyToCommand.zoom, { duration: 0.9 });
+    mapRef.current.flyTo([flyToCommand.lat, flyToCommand.lon], flyToCommand.zoom, { duration: 0.75 });
   }, [flyToCommand]);
 
   useEffect(() => {
@@ -183,17 +253,25 @@ export default function FlightRadarMap({
     mapRef.current.fitBounds(fitBoundsCommand.bounds, { padding: [70, 70], maxZoom: 9 });
   }, [fitBoundsCommand]);
 
-  // 3. Sincronização da camada meteorológica (Vento, Temperatura, Humidade)
+  // 6. Camada Open-Meteo (Vento, Temperatura, Humidade)
   useEffect(() => {
-    weatherCtrlRef.current?.update(weatherMode, weatherGrid);
+    weatherCtrlRef.current?.update(weatherMode === 'rain' ? 'none' : weatherMode, weatherGrid);
   }, [weatherMode, weatherGrid]);
 
-  // 4. Registo de rasto ao vivo + Renderização otimizada de aeronaves no viewport
+  // 7. Follow Selected Aircraft
+  useEffect(() => {
+    if (!followSelected || !selectedHex || !mapRef.current) return;
+    const ac = aircraft.find((a) => a.hex === selectedHex);
+    if (ac && typeof ac.lat === 'number' && typeof ac.lon === 'number') {
+      mapRef.current.panTo([ac.lat, ac.lon], { animate: true, duration: 0.6 });
+    }
+  }, [followSelected, selectedHex, aircraft]);
+
+  // 8. Marcadores de Aeronaves com Otimização de Viewport e Emergência 7700
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    // Atualiza memória de rasto da aeronave selecionada
     if (selectedHex) {
       const selAc = aircraft.find((a) => a.hex === selectedHex);
       if (selAc && typeof selAc.lat === 'number' && typeof selAc.lon === 'number') {
@@ -210,7 +288,6 @@ export default function FlightRadarMap({
     const paddedBounds = map.getBounds().pad(0.25);
     const zoom = map.getZoom();
 
-    // Filtra apenas aeronaves dentro da área visível (+ aeronave selecionada)
     const inView: AircraftTelemetry[] = [];
     let selectedAc: AircraftTelemetry | null = null;
 
@@ -218,23 +295,29 @@ export default function FlightRadarMap({
       if (!ac || !ac.hex || typeof ac.lat !== 'number' || typeof ac.lon !== 'number' || isNaN(ac.lat) || isNaN(ac.lon)) {
         continue;
       }
-      if (ac.hex === selectedHex) {
-        selectedAc = ac;
-      }
-      if (paddedBounds.contains([ac.lat, ac.lon])) {
-        inView.push(ac);
-      }
+      if (ac.hex === selectedHex) selectedAc = ac;
+      if (paddedBounds.contains([ac.lat, ac.lon])) inView.push(ac);
     }
 
-    // Limita marcadores em zoom muito afastado para garantir 60 FPS no modo Global
     let renderList = inView;
     if (inView.length > MAX_RENDERED_MARKERS) {
-      const priority = inView.filter((a) => a.hex === selectedHex || a.source === 'rx_dee' || a.source === 'adsb_fi');
-      const rest = inView.filter((a) => a.hex !== selectedHex && a.source !== 'rx_dee' && a.source !== 'adsb_fi');
-      const remainingSlots = Math.max(0, MAX_RENDERED_MARKERS - priority.length);
-      const step = Math.max(1, Math.ceil(rest.length / Math.max(1, remainingSlots)));
-      const sampled = rest.filter((_, i) => i % step === 0).slice(0, remainingSlots);
-      renderList = [...priority, ...sampled];
+      const priority = inView.filter(
+        (a) =>
+          a.hex === selectedHex ||
+          (a.squawk && EMERGENCY_SQUAWKS.has(a.squawk)) ||
+          a.source === 'rx_dee' ||
+          a.source === 'adsb_fi'
+      );
+      const rest = inView.filter(
+        (a) =>
+          a.hex !== selectedHex &&
+          !(a.squawk && EMERGENCY_SQUAWKS.has(a.squawk)) &&
+          a.source !== 'rx_dee' &&
+          a.source !== 'adsb_fi'
+      );
+      const slots = Math.max(0, MAX_RENDERED_MARKERS - priority.length);
+      const step = Math.max(1, Math.ceil(rest.length / Math.max(1, slots)));
+      renderList = [...priority, ...rest.filter((_, i) => i % step === 0).slice(0, slots)];
     } else if (selectedAc && !renderList.some((a) => a.hex === selectedAc!.hex)) {
       renderList = [...renderList, selectedAc];
     }
@@ -243,42 +326,57 @@ export default function FlightRadarMap({
 
     const currentHexes = new Set<string>();
     const showLabels = zoom >= 6;
+    const labelBg = theme === 'light' ? '#ffffff' : '#202124';
+    const labelFg = theme === 'light' ? '#202124' : '#f1f3f4';
+    const labelBorder = theme === 'light' ? '#dadce0' : '#3c4043';
 
     renderList.forEach((ac) => {
       const acLat = ac.lat;
       const acLon = ac.lon;
       if (typeof acLat !== 'number' || typeof acLon !== 'number') return;
       currentHexes.add(ac.hex);
+
       const isSelected = ac.hex === selectedHex;
+      const isEmergency = Boolean(ac.squawk && EMERGENCY_SQUAWKS.has(ac.squawk));
       const rot = typeof ac.track === 'number' && !isNaN(ac.track) ? ac.track : 0;
       const alt = typeof ac.altitude === 'number' && !isNaN(ac.altitude) ? ac.altitude : 0;
-      const color = isSelected
-        ? '#f59e0b'
-        : alt < 10000
-        ? '#22c55e'
-        : alt < 25000
-        ? '#06b6d4'
-        : '#3b82f6';
 
-      const size = isSelected ? 28 : zoom < 5 ? 18 : 24;
+      const color = isEmergency
+        ? '#ea4335'
+        : isSelected
+        ? '#fbbc04'
+        : alt < 10000
+        ? '#34a853'
+        : alt < 25000
+        ? '#00acc1'
+        : '#1a73e8';
+
+      const size = isSelected || isEmergency ? 28 : zoom < 5 ? 18 : 23;
       const labelTitle = ac.callsign || ac.hex.toUpperCase();
       const typeTag = ac.type_code ? ` · ${ac.type_code}` : '';
 
       const iconHtml = `
-        <div style="display:flex; flex-direction:column; align-items:center;">
+        <div style="display:flex; flex-direction:column; align-items:center; position:relative;">
+          ${
+            isEmergency
+              ? `<div style="position:absolute; width:${size + 10}px; height:${size + 10}px; top:-5px; border-radius:50%; border:2px solid #ea4335; animation: emergency-ring 1.6s infinite;"></div>`
+              : ''
+          }
           <div style="transform: rotate(${rot}deg); line-height:0;">
-            <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${color}" style="filter: drop-shadow(0 1px 3px rgba(0,0,0,0.85)); cursor: pointer;">
+            <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${color}" style="filter: drop-shadow(0 1px 2px rgba(0,0,0,0.65)); cursor: pointer;">
               <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
             </svg>
           </div>
           ${
-            showLabels || isSelected
+            showLabels || isSelected || isEmergency
               ? `<div style="background: ${
-                  isSelected ? 'rgba(245, 158, 11, 0.92)' : 'rgba(13, 17, 28, 0.85)'
+                  isEmergency ? '#ea4335' : isSelected ? '#fbbc04' : labelBg
                 }; color: ${
-                  isSelected ? '#090c15' : '#f4f4f6'
-                }; border: 1px solid rgba(255,255,255,0.12); font-size: 9px; font-weight: 600; font-family: monospace; padding: 1px 4px; border-radius: 4px; margin-top: 2px; white-space: nowrap;">
-                  ${labelTitle}<span style="opacity:0.75">${typeTag}</span>
+                  isEmergency ? '#fff' : isSelected ? '#0f0f0f' : labelFg
+                }; border: 1px solid ${
+                  isEmergency ? '#ea4335' : isSelected ? '#fbbc04' : labelBorder
+                }; font-size: 9px; font-weight: 600; font-family: monospace; padding: 1px 5px; border-radius: 4px; margin-top: 2px; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,0.25);">
+                  ${isEmergency ? `SQK ${ac.squawk} · ` : ''}${labelTitle}<span style="opacity:0.75">${typeTag}</span>
                 </div>`
               : ''
           }
@@ -292,15 +390,15 @@ export default function FlightRadarMap({
         iconAnchor: [size / 2, size / 2]
       });
 
-      const modelText = ac.model || (ac.type_code ? `Tipo ${ac.type_code}` : 'Modelo ao selecionar');
+      const modelText = ac.model || (ac.type_code ? `Tipo ${ac.type_code}` : 'Clique para detalhes');
       const regText = ac.registration ? ` (${ac.registration})` : '';
       const altText = typeof ac.altitude === 'number' ? `${ac.altitude.toLocaleString()} ft` : '—';
       const spdText = typeof ac.speed === 'number' ? `${ac.speed} kt` : '—';
       const tooltipHtml = `
-        <div style="font-family: Satoshi, system-ui, sans-serif; font-size: 11px; line-height: 1.4;">
-          <div style="font-weight: 700; color: #f4f4f6;">${labelTitle}${regText}</div>
-          <div style="color: #38bdf8; font-weight: 500;">${modelText}</div>
-          <div style="color: #9da3ae; font-variant-numeric: tabular-nums;">${altText} · ${spdText}</div>
+        <div style="font-family: Inter, system-ui, sans-serif; font-size: 11px; line-height: 1.4;">
+          <div style="font-weight: 700;">${labelTitle}${regText}${isEmergency ? ' · EMERGÊNCIA' : ''}</div>
+          <div style="color: #8ab4f8; font-weight: 500;">${modelText}</div>
+          <div style="opacity: 0.8; font-variant-numeric: tabular-nums;">${altText} · ${spdText}</div>
         </div>
       `;
 
@@ -309,24 +407,18 @@ export default function FlightRadarMap({
           const marker = markersRef.current[ac.hex];
           marker.setLatLng([acLat, acLon]);
           marker.setIcon(customIcon);
-          marker.setZIndexOffset(isSelected ? 1000 : 0);
+          marker.setZIndexOffset(isEmergency ? 1200 : isSelected ? 1000 : 0);
           marker.setTooltipContent(tooltipHtml);
         } else {
           const marker = L.marker([acLat, acLon], {
             icon: customIcon,
-            zIndexOffset: isSelected ? 1000 : 0
+            zIndexOffset: isEmergency ? 1200 : isSelected ? 1000 : 0
           }).addTo(map);
-          marker.bindTooltip(tooltipHtml, {
-            direction: 'top',
-            offset: [0, -10],
-            opacity: 0.96
-          });
+          marker.bindTooltip(tooltipHtml, { direction: 'top', offset: [0, -10], opacity: 0.96 });
           marker.on('click', () => onSelectRef.current(ac.hex));
           markersRef.current[ac.hex] = marker;
         }
-      } catch (err) {
-        console.warn('Erro ao atualizar marcador:', ac.hex, err);
-      }
+      } catch {}
     });
 
     Object.keys(markersRef.current).forEach((hex) => {
@@ -337,9 +429,9 @@ export default function FlightRadarMap({
         delete markersRef.current[hex];
       }
     });
-  }, [aircraft, selectedHex, viewportTick, onVisibleCountChange]);
+  }, [aircraft, selectedHex, viewportTick, theme, onVisibleCountChange]);
 
-  // 5. Desenho da ROTA COMPLETA e TRAJETO REAL ao clicar numa aeronave
+  // 9. Desenho da Rota Completa + Trajeto Real ao Selecionar Avião
   useEffect(() => {
     const group = routeLayerRef.current;
     if (!group) return;
@@ -352,22 +444,17 @@ export default function FlightRadarMap({
     const acLat = ac.lat;
     const acLon = ac.lon;
 
-    // A. Rota Prevista (Origem -> Aeronave -> Destino) via Grande Círculo
     const origin = selectedDetails?.route?.origin;
     const dest = selectedDetails?.route?.destination;
 
     if (origin && typeof origin.lat === 'number' && typeof origin.lon === 'number') {
       const arcFlown = buildGreatCircleArc(origin.lat, origin.lon, acLat, acLon, 40);
-      L.polyline(arcFlown, {
-        color: '#38bdf8',
-        weight: 2.5,
-        opacity: 0.85
-      }).addTo(group);
+      L.polyline(arcFlown, { color: '#1a73e8', weight: 2.5, opacity: 0.85 }).addTo(group);
 
       const origCode = origin.iata || origin.icao || 'ORIG';
       const origIcon = L.divIcon({
         className: 'airport-marker',
-        html: `<div style="background:#090c15; border:2px solid #38bdf8; color:#f4f4f6; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,0.6);">${origCode}</div>`,
+        html: `<div style="background:#202124; border:2px solid #8ab4f8; color:#f1f3f4; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.4);">${origCode}</div>`,
         iconSize: [44, 20],
         iconAnchor: [22, 10]
       });
@@ -378,17 +465,12 @@ export default function FlightRadarMap({
 
     if (dest && typeof dest.lat === 'number' && typeof dest.lon === 'number') {
       const arcRemain = buildGreatCircleArc(acLat, acLon, dest.lat, dest.lon, 40);
-      L.polyline(arcRemain, {
-        color: '#f59e0b',
-        weight: 2.2,
-        dashArray: '6, 8',
-        opacity: 0.9
-      }).addTo(group);
+      L.polyline(arcRemain, { color: '#fbbc04', weight: 2.3, dashArray: '6, 8', opacity: 0.9 }).addTo(group);
 
       const destCode = dest.iata || dest.icao || 'DEST';
       const destIcon = L.divIcon({
         className: 'airport-marker',
-        html: `<div style="background:#090c15; border:2px solid #f59e0b; color:#f4f4f6; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,0.6);">${destCode}</div>`,
+        html: `<div style="background:#202124; border:2px solid #fbbc04; color:#f1f3f4; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.4);">${destCode}</div>`,
         iconSize: [44, 20],
         iconAnchor: [22, 10]
       });
@@ -397,7 +479,6 @@ export default function FlightRadarMap({
         .addTo(group);
     }
 
-    // B. Trajeto Real Percorrido (Backend Trail + Sessão Local)
     const backendPts: [number, number][] = (selectedDetails?.trail || [])
       .filter((t) => typeof t.lat === 'number' && typeof t.lon === 'number')
       .map((t) => [t.lat, t.lon]);
@@ -405,13 +486,8 @@ export default function FlightRadarMap({
     const combinedTrail = [...backendPts, ...livePts];
 
     if (combinedTrail.length >= 2) {
-      L.polyline(combinedTrail, {
-        color: '#22c55e',
-        weight: 3,
-        opacity: 0.9
-      }).addTo(group);
+      L.polyline(combinedTrail, { color: '#34a853', weight: 3, opacity: 0.92 }).addTo(group);
     } else if (!dest && typeof ac.track === 'number') {
-      // Caso não haja rota publicada nem rasto longo, desenha projeção de rumo (vetor futuro)
       const rad = (ac.track * Math.PI) / 180;
       const projLat = acLat + Math.cos(rad) * 0.65;
       const projLon = acLon + (Math.sin(rad) * 0.65) / Math.max(0.2, Math.cos((acLat * Math.PI) / 180));
@@ -420,12 +496,7 @@ export default function FlightRadarMap({
           [acLat, acLon],
           [projLat, projLon]
         ],
-        {
-          color: '#f59e0b',
-          weight: 2,
-          dashArray: '5, 7',
-          opacity: 0.75
-        }
+        { color: '#fbbc04', weight: 2, dashArray: '5, 7', opacity: 0.75 }
       ).addTo(group);
     }
   }, [selectedHex, selectedDetails, aircraft]);
@@ -435,14 +506,11 @@ export default function FlightRadarMap({
       ref={mapContainerRef}
       style={{
         position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
+        inset: 0,
         width: '100%',
         height: '100%',
         zIndex: 1,
-        backgroundColor: '#090c15'
+        backgroundColor: theme === 'light' ? '#e8eaed' : '#0f0f0f'
       }}
     />
   );

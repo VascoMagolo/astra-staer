@@ -4,7 +4,8 @@
  */
 
 export type TrafficScope = 'global' | 'region' | 'dee';
-export type WeatherLayerMode = 'none' | 'wind' | 'temperature' | 'humidity';
+export type WeatherLayerMode = 'none' | 'wind' | 'temperature' | 'humidity' | 'rain';
+export type ActiveView = 'radar' | 'radar3d' | 'flights' | 'rf' | 'replay';
 
 export interface ReceiverStation {
   id: string;
@@ -171,10 +172,25 @@ export interface WeatherGridResponse {
 
 export interface WeatherReport {
   airport_icao: string;
+  name?: string | null;
   metar_raw: string;
-  temp_c?: number;
-  wind_dir?: number;
-  wind_speed_kt?: number;
-  qnh_hpa?: number;
+  temp_c?: number | null;
+  dewp_c?: number | null;
+  wind_dir?: number | null;
+  wind_speed_kt?: number | null;
+  qnh_hpa?: number | null;
+  visib?: string | null;
   observed_at: string;
+}
+
+export interface RainRadarInfo {
+  tile_url: string;
+  timestamp: number;
+}
+
+export interface SnapshotFrame {
+  id: string | number;
+  recorded_at: string;
+  aircraft_count: number;
+  aircraft: AircraftTelemetry[];
 }

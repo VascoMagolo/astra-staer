@@ -643,6 +643,148 @@ export default {
       );
     }
 
+    // 5. BOLETINS METEOROLÓGICOS METAR (AVIATIONWEATHER.GOV - SEM CHAVE)
+    if (url.pathname === '/api/metar') {
+      const ids = (url.searchParams.get('ids') || 'LPPR,LPPT')
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => /^[A-Z0-9]{3,4}$/.test(s))
+        .slice(0, 6);
+
+      if (!ids.length) {
+        return new Response(JSON.stringify([]), { headers: corsHeaders });
+      }
+
+      const target = `https://aviationweather.gov/api/data/metar?ids=${ids.join(',')}&format=json`;
+      const raw = await fetchJsonWithEdgeCache(
+        `https://cache.staer.local/metar/${ids.join('-')}`,
+        target,
+        300,
+        ctx,
+        3000
+      );
+
+      const reports = Array.isArray(raw)
+        ? raw.map((m: any) => ({
+            airport_icao: m.icaoId,
+            name: m.name || null,
+            metar_raw: m.rawOb || '',
+            temp_c: typeof m.temp === 'number' ? m.temp : null,
+            dewp_c: typeof m.dewp === 'number' ? m.dewp : null,
+            wind_dir: typeof m.wdir === 'number' ? m.wdir : null,
+            wind_speed_kt: typeof m.wspd === 'number' ? m.wspd : null,
+            qnh_hpa: typeof m.altim === 'number' ? m.altim : null,
+            visib: m.visib ? String(m.visib) : null,
+            observed_at: m.reportTime || new Date().toISOString()
+          }))
+        : [];
+
+      return new Response(JSON.stringify(reports), {
+        headers: { ...corsHeaders, 'Cache-Control': 'public, max-age=300, s-maxage=300' }
+      });
+    }
+
+    // 6. RADAR DE CHUVA / PRECIPITAÇÃO AO VIVO (RAINVIEWER - SEM CHAVE)
+    if (url.pathname === '/api/rain-radar') {
+      const data = await fetchJsonWithEdgeCache(
+        `https://cache.staer.local/rainviewer-maps`,
+        `https://api.rainviewer.com/public/weather-maps.json`,
+        180,
+        ctx,
+        2500
+      );
+
+      const past = data?.radar?.past;
+      const latest = Array.isArray(past) && past.length > 0 ? past[past.length - 1] : null;
+      if (!data?.host || !latest?.path) {
+        return new Response(JSON.stringify(null), { status: 502, headers: corsHeaders });
+      }
+
+      return new Response(
+        JSON.stringify({
+          tile_url: `${data.host}${latest.path}/256/{z}/{x}/{y}/2/1_1.png`,
+          timestamp: latest.time
+        }),
+        { headers: { ...corsHeaders, 'Cache-Control': 'public, max-age=180, s-maxage=180' } }
+      );
+    }
+
+    // 7. HISTÓRICO DE SNAPSHOTS PARA REPLAY (UC09 / UC10)
+    if (url.pathname === '/api/snapshots') {
+      const limit = Math.min(60, Math.max(5, parseInt(url.searchParams.get('limit') || '25', 10) || 25));
+      const secretKey = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY;
+      if (!env.SUPABASE_URL || !secretKey) {
+        return new Response(JSON.stringify([]), { headers: corsHeaders });
+      }
+
+      try {
+        const supabase = createClient(env.SUPABASE_URL, secretKey);
+        const { data, error } = await supabase
+          .from('snapshots')
+          .select('id, recorded_at, aircraft_count, raw_payload')
+          .order('recorded_at', { ascending: false })
+          .limit(limit);
+
+        if (error || !Array.isArray(data)) {
+          return new Response(JSON.stringify([]), { headers: corsHeaders });
+        }
+
+        const stationLat = Number(env.STATION_LAT);
+        const stationLon = Number(env.STATION_LON);
+        const stationAltM = Number(env.STATION_ALT_M);
+
+        const frames = data.reverse().map((row: any) => {
+          const list = Array.isArray(row?.raw_payload?.aircraft) ? row.raw_payload.aircraft : [];
+          const normalized = list
+            .filter((ac: any) => ac && ac.hex)
+            .map((ac: any) => {
+              const hex = String(ac.hex).trim().toLowerCase();
+              const lat = typeof ac.lat === 'number' ? ac.lat : null;
+              const lon = typeof ac.lon === 'number' ? ac.lon : null;
+              const altFt = typeof ac.altitude === 'number' ? ac.altitude : null;
+              let distKm: number | null = null;
+              let azimuth: number | null = null;
+              let pNorm: number | null = null;
+              const rssi = typeof ac.rssi === 'number' ? ac.rssi : -30.0;
+              if (lat !== null && lon !== null) {
+                distKm = Math.round(haversineKm(stationLat, stationLon, lat, lon) * 100) / 100;
+                azimuth = Math.round(calculateAzimuth(stationLat, stationLon, lat, lon) * 10) / 10;
+                pNorm = distKm > 0.001 ? Math.round((rssi + 20 * Math.log10(distKm)) * 100) / 100 : rssi;
+              }
+              return {
+                hex,
+                callsign: ac.flight ? String(ac.flight).trim() || null : null,
+                lat,
+                lon,
+                altitude: altFt,
+                speed: typeof ac.speed === 'number' ? Math.round(ac.speed) : null,
+                track: typeof ac.track === 'number' ? Math.round(ac.track * 10) / 10 : null,
+                vert_rate: typeof ac.vert_rate === 'number' ? ac.vert_rate : null,
+                squawk: ac.squawk || null,
+                rssi,
+                distance_km: distKm,
+                distance_nm: distKm !== null ? Math.round(distKm * 0.539957 * 10) / 10 : null,
+                azimuth,
+                elevation: lat !== null && lon !== null && distKm !== null ? Math.round(calculateElevation(distKm, (altFt ?? 0) * 0.3048, stationAltM) * 10) / 10 : null,
+                p_norm: pNorm,
+                source: 'replay'
+              };
+            });
+
+          return {
+            id: row.id,
+            recorded_at: row.recorded_at,
+            aircraft_count: normalized.length,
+            aircraft: normalized
+          };
+        });
+
+        return new Response(JSON.stringify(frames), { headers: corsHeaders });
+      } catch {
+        return new Response(JSON.stringify([]), { headers: corsHeaders });
+      }
+    }
+
     if (url.pathname.startsWith('/api/')) {
       return new Response(JSON.stringify({ error: 'Endpoint da API STAER não encontrado', path: url.pathname }), {
         status: 404,
