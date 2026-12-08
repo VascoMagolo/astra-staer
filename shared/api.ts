@@ -33,6 +33,11 @@ export class StaerApiClient {
     if (filters?.lat !== undefined) params.append('lat', filters.lat.toFixed(4));
     if (filters?.lon !== undefined) params.append('lon', filters.lon.toFixed(4));
     if (filters?.dist !== undefined) params.append('dist', filters.dist.toString());
+    if (filters?.south !== undefined) params.append('south', filters.south.toFixed(2));
+    if (filters?.north !== undefined) params.append('north', filters.north.toFixed(2));
+    if (filters?.west !== undefined) params.append('west', filters.west.toFixed(2));
+    if (filters?.east !== undefined) params.append('east', filters.east.toFixed(2));
+    if (filters?.zoom !== undefined) params.append('zoom', filters.zoom.toString());
     if (filters?.min_alt !== undefined) params.append('min_alt', filters.min_alt.toString());
     if (filters?.max_alt !== undefined) params.append('max_alt', filters.max_alt.toString());
     if (filters?.operator) params.append('operator', filters.operator);

@@ -52,7 +52,26 @@ function calculateElevation(groundKm: number, altAircraftM: number, altStationM:
   return Math.atan2(deltaHKm, groundKm) * (180 / Math.PI);
 }
 
-async function fetchJsonWithEdgeCache(cacheKeyUrl: string, targetUrl: string, ttlSeconds: number, ctx: ExecutionContext): Promise<any | null> {
+async function fetchWithTimeout(targetUrl: string, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(targetUrl, {
+      headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' },
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchJsonWithEdgeCache(
+  cacheKeyUrl: string,
+  targetUrl: string,
+  ttlSeconds: number,
+  ctx: ExecutionContext,
+  timeoutMs: number = 3000
+): Promise<any | null> {
   const cache = caches.default;
   const cacheReq = new Request(cacheKeyUrl, { method: 'GET' });
   const cached = await cache.match(cacheReq);
@@ -61,9 +80,7 @@ async function fetchJsonWithEdgeCache(cacheKeyUrl: string, targetUrl: string, tt
   }
 
   try {
-    const res = await fetch(targetUrl, {
-      headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
-    });
+    const res = await fetchWithTimeout(targetUrl, timeoutMs);
     if (!res.ok) return null;
     const text = await res.text();
     const toCache = new Response(text, {
@@ -132,12 +149,29 @@ export default {
       const minRssi = url.searchParams.get('min_rssi') ? Number(url.searchParams.get('min_rssi')) : null;
       const operatorFilter = url.searchParams.get('operator')?.trim().toUpperCase() || null;
 
+      // Bounds opcionais para payload leve e ultra-rápido
+      const zoom = parseInt(url.searchParams.get('zoom') || '8', 10) || 8;
+      const pSouth = url.searchParams.get('south') ? parseFloat(url.searchParams.get('south')!) : null;
+      const pNorth = url.searchParams.get('north') ? parseFloat(url.searchParams.get('north')!) : null;
+      const pWest = url.searchParams.get('west') ? parseFloat(url.searchParams.get('west')!) : null;
+      const pEast = url.searchParams.get('east') ? parseFloat(url.searchParams.get('east')!) : null;
+      const hasBounds =
+        pSouth !== null && pNorth !== null && pWest !== null && pEast !== null &&
+        !isNaN(pSouth) && !isNaN(pNorth) && !isNaN(pWest) && !isNaN(pEast);
+
+      const useOpenSkyBbox = hasBounds && zoom >= 5 && (pNorth! - pSouth!) < 45 && (pEast! - pWest!) < 65;
+      const lamin = useOpenSkyBbox ? Math.round((pSouth! - 2) * 2) / 2 : -85;
+      const lamax = useOpenSkyBbox ? Math.round((pNorth! + 2) * 2) / 2 : 85;
+      const lomin = useOpenSkyBbox ? Math.round((pWest! - 2) * 2) / 2 : -180;
+      const lomax = useOpenSkyBbox ? Math.round((pEast! + 2) * 2) / 2 : 180;
+
       try {
         const fetchDee = fetchJsonWithEdgeCache(
           `https://cache.staer.local/dee-dump1090`,
           env.DUMP1090_URL,
           2,
-          ctx
+          ctx,
+          2000
         );
 
         const fetchAdsbFi =
@@ -146,18 +180,22 @@ export default {
                 `https://cache.staer.local/adsbfi/${snapLat}/${snapLon}/${reqDist}`,
                 `https://opendata.adsb.fi/api/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
                 4,
-                ctx
+                ctx,
+                2500
               )
             : Promise.resolve(null);
 
+        const openSkyTarget = useOpenSkyBbox
+          ? `https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`
+          : `https://opensky-network.org/api/states/all`;
+
+        const openSkyCacheKey = useOpenSkyBbox
+          ? `https://cache.staer.local/opensky-bbox/${lamin}/${lomin}/${lamax}/${lomax}`
+          : `https://cache.staer.local/opensky-global`;
+
         const fetchOpenSky =
           scope === 'global'
-            ? fetchJsonWithEdgeCache(
-                `https://cache.staer.local/opensky-global`,
-                `https://opensky-network.org/api/states/all`,
-                15,
-                ctx
-              )
+            ? fetchJsonWithEdgeCache(openSkyCacheKey, openSkyTarget, 12, ctx, 2800)
             : Promise.resolve(null);
 
         const [deeData, adsbFiData, openSkyData] = await Promise.all([fetchDee, fetchAdsbFi, fetchOpenSky]);
@@ -312,9 +350,21 @@ export default {
           );
         }
 
+        const totalBeforeCap = results.length;
+
+        // Se estivermos no globo inteiro sem bbox, envia amostra equilibrada (máx 500) para resposta < 120KB
+        if (results.length > 500) {
+          const priority = results.filter((a) => a.source === 'rx_dee' || a.source === 'adsb_fi');
+          const rest = results.filter((a) => a.source !== 'rx_dee' && a.source !== 'adsb_fi');
+          const slots = Math.max(0, 500 - priority.length);
+          const step = Math.max(1, Math.ceil(rest.length / Math.max(1, slots)));
+          results = [...priority, ...rest.filter((_, i) => i % step === 0).slice(0, slots)];
+        }
+
         const payload = {
           now: deeData?.now || Math.floor(Date.now() / 1000),
           total: results.length,
+          total_global: totalBeforeCap,
           scope,
           sources: activeSources,
           aircraft: results,
@@ -360,20 +410,12 @@ export default {
       }
 
       const [psRes, adsbAcRes, adsbRouteRes, openskyTrackRes] = await Promise.allSettled([
-        fetch(`https://api.planespotters.net/pub/photos/hex/${hex}`, {
-          headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
-        }),
-        fetch(`https://api.adsbdb.com/v0/aircraft/${hex}`, {
-          headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
-        }),
+        fetchWithTimeout(`https://api.planespotters.net/pub/photos/hex/${hex}`, 2400),
+        fetchWithTimeout(`https://api.adsbdb.com/v0/aircraft/${hex}`, 2400),
         callsign
-          ? fetch(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`, {
-              headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
-            })
+          ? fetchWithTimeout(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`, 2400)
           : Promise.resolve(null),
-        fetch(`https://opensky-network.org/api/tracks/all?icao24=${hex}&time=0`, {
-          headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
-        })
+        fetchWithTimeout(`https://opensky-network.org/api/tracks/all?icao24=${hex}&time=0`, 1200)
       ]);
 
       let metadata: any = {};
@@ -541,8 +583,8 @@ export default {
       const w = rHalf(west);
       const e = Math.max(w + 0.5, rHalf(east));
 
-      const rows = 7;
-      const cols = 7;
+      const rows = 5;
+      const cols = 5;
       const lats: number[] = [];
       const lons: number[] = [];
 
@@ -557,10 +599,11 @@ export default {
 
       const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lats.join(',')}&longitude=${lons.join(',')}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh`;
       const data = await fetchJsonWithEdgeCache(
-        `https://cache.staer.local/om-grid/${s}/${n}/${w}/${e}`,
+        `https://cache.staer.local/om-grid5/${s}/${n}/${w}/${e}`,
         omUrl,
         300,
-        ctx
+        ctx,
+        4500
       );
 
       if (!data) {

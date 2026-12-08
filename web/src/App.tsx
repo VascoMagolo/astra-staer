@@ -36,6 +36,7 @@ export default function App(): JSX.Element {
   const [weatherLoading, setWeatherLoading] = useState(false);
 
   const [aircraft, setAircraft] = useState<AircraftTelemetry[]>([]);
+  const [totalGlobal, setTotalGlobal] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState<number>(0);
   const [selectedHex, setSelectedHex] = useState<string | null>(null);
   const [selectedDetails, setSelectedDetails] = useState<AircraftEnrichedDetails | null>(null);
@@ -69,38 +70,49 @@ export default function App(): JSX.Element {
     lon: STATION_COORDINATES.lon
   });
 
-  // 1. Polling de Telemetria (Global + Regional + DEE)
+  const hydrateAircraftList = useCallback((list: AircraftTelemetry[]) => {
+    return list.map((ac) => {
+      const cached = metaCacheRef.current[ac.hex];
+      return cached
+        ? {
+            ...ac,
+            model: ac.model || cached.model || null,
+            type_code: ac.type_code || cached.type_code || null,
+            registration: ac.registration || cached.registration || null,
+            operator: ac.operator || cached.operator || null
+          }
+        : ac;
+    });
+  }, []);
+
+  // 1. Arranque instantâneo (Regional+DEE em <300ms) + Polling contínuo de Telemetria
   useEffect(() => {
     let isMounted = true;
 
-    const fetchTelemetry = async () => {
-      try {
-        const filters: FilterParams = {
-          scope,
-          lat: viewport.lat,
-          lon: viewport.lon,
-          dist: 250
-        };
-        if (altitudeFilter === 'low') filters.max_alt = 10000;
-        if (altitudeFilter === 'high') filters.min_alt = 10000;
+    const buildFilters = (overrideScope?: TrafficScope): FilterParams => {
+      const filters: FilterParams = {
+        scope: overrideScope || scope,
+        lat: viewport.lat,
+        lon: viewport.lon,
+        dist: 250,
+        south: viewport.south,
+        north: viewport.north,
+        west: viewport.west,
+        east: viewport.east,
+        zoom: viewport.zoom
+      };
+      if (altitudeFilter === 'low') filters.max_alt = 10000;
+      if (altitudeFilter === 'high') filters.min_alt = 10000;
+      return filters;
+    };
 
-        const res = await staerApi.getLiveTraffic(filters);
+    const fetchTelemetry = async (overrideScope?: TrafficScope) => {
+      try {
+        const res = await staerApi.getLiveTraffic(buildFilters(overrideScope));
         if (isMounted) {
           const list = Array.isArray(res?.aircraft) ? res.aircraft : [];
-          // Enriquece com metadados já resolvidos em sessão
-          const hydrated = list.map((ac) => {
-            const cached = metaCacheRef.current[ac.hex];
-            return cached
-              ? {
-                  ...ac,
-                  model: ac.model || cached.model || null,
-                  type_code: ac.type_code || cached.type_code || null,
-                  registration: ac.registration || cached.registration || null,
-                  operator: ac.operator || cached.operator || null
-                }
-              : ac;
-          });
-          setAircraft(hydrated);
+          setAircraft(hydrateAircraftList(list));
+          setTotalGlobal(typeof res?.total_global === 'number' ? res.total_global : list.length);
           setIsLive(true);
         }
       } catch {
@@ -110,14 +122,22 @@ export default function App(): JSX.Element {
       }
     };
 
-    fetchTelemetry();
+    // Se ainda não temos aeronaves e estamos em modo global, mostra imediatamente a camada rápida (region)
+    if (aircraft.length === 0 && scope === 'global') {
+      fetchTelemetry('region').then(() => {
+        if (isMounted) fetchTelemetry('global');
+      });
+    } else {
+      fetchTelemetry();
+    }
+
     const intervalMs = scope === 'global' ? 6000 : 2800;
-    const interval = setInterval(fetchTelemetry, intervalMs);
+    const interval = setInterval(() => fetchTelemetry(), intervalMs);
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
-  }, [altitudeFilter, scope, Math.round(viewport.lat * 2) / 2, Math.round(viewport.lon * 2) / 2]);
+  }, [altitudeFilter, scope, viewport.zoom, Math.round(viewport.lat), Math.round(viewport.lon), hydrateAircraftList]);
 
   // 2. Carregamento automático de detalhes, fotografia real e rota ao selecionar uma aeronave
   useEffect(() => {
@@ -632,11 +652,11 @@ export default function App(): JSX.Element {
         }}
       >
         <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-          Total:{' '}
+          Em contacto:{' '}
           <strong style={{ color: '#f4f4f6', fontWeight: 600 }}>
-            {filteredAircraft.length.toLocaleString()}
+            {(totalGlobal && totalGlobal > filteredAircraft.length ? totalGlobal : filteredAircraft.length).toLocaleString()}
           </strong>
-          {viewMode === '2d' && visibleCount !== filteredAircraft.length && (
+          {viewMode === '2d' && (
             <span style={{ color: '#6b7280' }}> ({visibleCount} no ecrã)</span>
           )}
         </span>

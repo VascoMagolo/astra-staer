@@ -219,6 +219,11 @@ async def get_live_traffic(
     lat: Optional[float] = None,
     lon: Optional[float] = None,
     dist: int = 250,
+    south: Optional[float] = None,
+    north: Optional[float] = None,
+    west: Optional[float] = None,
+    east: Optional[float] = None,
+    zoom: int = 8,
     min_alt: Optional[int] = None,
     max_alt: Optional[int] = None,
     operator: Optional[str] = None,
@@ -350,13 +355,31 @@ async def get_live_traffic(
             pass
         return cached["aircraft"] if cached else []
 
+    use_bbox = (
+        south is not None and north is not None and west is not None and east is not None
+        and zoom >= 5 and (north - south) < 45 and (east - west) < 65
+    )
+
     async def fetch_opensky():
         if scope_clean != "global":
             return []
+        if use_bbox:
+            lamin = round((south - 2.0) * 2) / 2
+            lamax = round((north + 2.0) * 2) / 2
+            lomin = round((west - 2.0) * 2) / 2
+            lomax = round((east + 2.0) * 2) / 2
+            bbox_url = f"https://opensky-network.org/api/states/all?lamin={lamin}&lomin={lomin}&lamax={lamax}&lomax={lomax}"
+            try:
+                async with httpx.AsyncClient(timeout=3.0, headers={"User-Agent": CONTACT_UA}) as client:
+                    r = await client.get(bbox_url)
+                    if r.status_code == 200:
+                        return r.json().get("states", []) or []
+            except Exception:
+                return []
         if opensky_cache["states"] and now_ts - opensky_cache["ts"] < 15.0:
             return opensky_cache["states"]
         try:
-            async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": CONTACT_UA}) as client:
+            async with httpx.AsyncClient(timeout=3.5, headers={"User-Agent": CONTACT_UA}) as client:
                 r = await client.get("https://opensky-network.org/api/states/all")
                 if r.status_code == 200:
                     states = r.json().get("states", []) or []
@@ -462,9 +485,18 @@ async def get_live_traffic(
         op_u = operator.upper()
         results = [a for a in results if (a.get("callsign") and op_u in a["callsign"].upper()) or (a.get("operator") and op_u in a["operator"].upper())]
 
+    total_before_cap = len(results)
+    if len(results) > 500:
+        prio = [a for a in results if a.get("source") in ("rx_dee", "adsb_fi")]
+        rest = [a for a in results if a.get("source") not in ("rx_dee", "adsb_fi")]
+        slots = max(0, 500 - len(prio))
+        step = max(1, math.ceil(len(rest) / max(1, slots)))
+        results = prio + rest[::step][:slots]
+
     return {
         "now": latest_telemetry_cache.get("now", int(datetime.now().timestamp())),
         "total": len(results),
+        "total_global": total_before_cap,
         "scope": scope_clean,
         "sources": active_sources,
         "aircraft": results,
@@ -607,7 +639,7 @@ async def get_aircraft_details(hex_code: str, callsign: Optional[str] = None):
 
     if len(trail) < 2:
         try:
-            async with httpx.AsyncClient(timeout=4.0, headers={"User-Agent": CONTACT_UA}) as client:
+            async with httpx.AsyncClient(timeout=1.2, headers={"User-Agent": CONTACT_UA}) as client:
                 tr_res = await client.get(f"https://opensky-network.org/api/tracks/all?icao24={hex_clean}&time=0")
                 if tr_res.status_code == 200:
                     path = tr_res.json().get("path", [])
@@ -652,7 +684,7 @@ async def get_weather_grid(
     if key in weather_cache and now_ts - weather_cache[key]["ts"] < 300.0:
         return weather_cache[key]["data"]
 
-    rows, cols = 7, 7
+    rows, cols = 5, 5
     lats, lons = [], []
     for r in range(rows):
         lat_val = s + ((n - s) * r) / (rows - 1)

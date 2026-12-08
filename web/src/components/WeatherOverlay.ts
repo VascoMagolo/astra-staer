@@ -45,15 +45,16 @@ const HUMIDITY_STOPS: Array<[number, [number, number, number]]> = [
 ];
 
 const WIND_STOPS: Array<[number, [number, number, number]]> = [
-  [0, [30, 58, 138]],
-  [20, [14, 165, 233]],
-  [45, [16, 185, 129]],
-  [75, [245, 158, 11]],
-  [110, [239, 68, 68]]
+  [0, [56, 189, 248]],
+  [20, [34, 211, 238]],
+  [40, [34, 197, 94]],
+  [65, [245, 158, 11]],
+  [95, [239, 68, 68]]
 ];
 
 export class WeatherCanvasController {
   private map: L.Map;
+  private pane: HTMLElement;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private mode: WeatherLayerMode = 'none';
@@ -61,6 +62,7 @@ export class WeatherCanvasController {
   private animId: number | null = null;
   private particles: WindParticle[] = [];
   private reducedMotion: boolean;
+  private offscreenCanvas: HTMLCanvasElement;
 
   constructor(map: L.Map) {
     this.map = map;
@@ -69,48 +71,62 @@ export class WeatherCanvasController {
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+    // Pane próprio dentro do mapPane com zIndex 350:
+    // Fica ACIMA das tiles do mapa (200) e ABAIXO das rotas (400) e aviões (600)!
+    let pane = map.getPane('weatherPane');
+    if (!pane) {
+      pane = map.createPane('weatherPane');
+    }
+    pane.style.zIndex = '350';
+    pane.style.pointerEvents = 'none';
+    this.pane = pane;
+
     this.canvas = document.createElement('canvas');
     this.canvas.style.position = 'absolute';
     this.canvas.style.top = '0';
     this.canvas.style.left = '0';
     this.canvas.style.pointerEvents = 'none';
-    this.canvas.style.zIndex = '250';
-
-    const container = map.getContainer();
-    container.appendChild(this.canvas);
+    this.pane.appendChild(this.canvas);
     this.ctx = this.canvas.getContext('2d')!;
 
-    this.resizeCanvas();
-    this.map.on('moveend zoomend resize', this.handleMapChange);
-    this.map.on('move', this.handleMapMove);
+    this.offscreenCanvas = document.createElement('canvas');
+
+    this.syncCanvasPositionAndSize();
+    this.map.on('movestart zoomstart', this.handleMoveStart);
+    this.map.on('moveend zoomend viewreset resize', this.handleMapChange);
   }
 
-  private resizeCanvas = () => {
+  private syncCanvasPositionAndSize = () => {
     const size = this.map.getSize();
     if (this.canvas.width !== size.x || this.canvas.height !== size.y) {
       this.canvas.width = size.x;
       this.canvas.height = size.y;
     }
+    const topLeft = this.map.containerPointToLayerPoint([0, 0]);
+    L.DomUtil.setPosition(this.canvas, topLeft);
   };
 
-  private handleMapMove = () => {
+  private handleMoveStart = () => {
     if (this.mode === 'wind') {
-      // Limpa partículas durante movimento rápido para evitar rasto distorcido
+      this.stopAnimation();
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    } else if (this.mode !== 'none') {
-      this.renderStaticField();
     }
   };
 
   private handleMapChange = () => {
-    this.resizeCanvas();
-    if (this.mode === 'none') {
+    this.syncCanvasPositionAndSize();
+    if (this.mode === 'none' || !this.grid || !this.grid.points.length) {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
       return;
     }
     if (this.mode === 'wind') {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      this.initParticles();
+      if (this.reducedMotion) {
+        this.renderWindVectorsStatic();
+      } else {
+        this.initParticles();
+        this.startWindAnimation();
+      }
     } else {
       this.renderStaticField();
     }
@@ -120,7 +136,7 @@ export class WeatherCanvasController {
     this.mode = mode;
     this.grid = grid;
     this.stopAnimation();
-    this.resizeCanvas();
+    this.syncCanvasPositionAndSize();
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
     if (mode === 'none' || !grid || !grid.points.length) {
@@ -161,7 +177,6 @@ export class WeatherCanvasController {
     const bilerp = (k: 'temp_c' | 'humidity_pct' | 'wind_speed_kmh') =>
       lerp(lerp(p00[k], p01[k], ct), lerp(p10[k], p11[k], ct), rt);
 
-    // Interpolação vetorial do vento para evitar salto angular 359° -> 0°
     const toVec = (pt: typeof p00) => {
       const rad = (pt.wind_dir_deg * Math.PI) / 180;
       return {
@@ -183,64 +198,92 @@ export class WeatherCanvasController {
     };
   }
 
+  /** Renderização térmica/humidade ultra-rápida via textura offscreen GPU-interpolada */
   private renderStaticField() {
     if (!this.grid) return;
     const w = this.canvas.width;
     const h = this.canvas.height;
     this.ctx.clearRect(0, 0, w, h);
 
-    // Renderiza campo contínuo suave por blocos de 10px para manter 60fps
-    const step = 10;
+    const { south, north, west, east } = this.grid;
+    const texSize = 72;
+    this.offscreenCanvas.width = texSize;
+    this.offscreenCanvas.height = texSize;
+    const octx = this.offscreenCanvas.getContext('2d')!;
+    const img = octx.createImageData(texSize, texSize);
     const stops = this.mode === 'temperature' ? TEMP_STOPS : HUMIDITY_STOPS;
 
-    for (let y = 0; y < h; y += step) {
-      for (let x = 0; x < w; x += step) {
-        const latLng = this.map.containerPointToLatLng(L.point(x + step / 2, y + step / 2));
-        const val = this.sampleGrid(latLng.lat, latLng.lng);
+    for (let py = 0; py < texSize; py++) {
+      // Norte no topo (py=0), Sul em baixo (py=texSize-1)
+      const lat = north - (py / (texSize - 1)) * (north - south);
+      for (let px = 0; px < texSize; px++) {
+        const lon = west + (px / (texSize - 1)) * (east - west);
+        const val = this.sampleGrid(lat, lon);
         if (!val) continue;
-
         const metric = this.mode === 'temperature' ? val.temp_c : val.humidity_pct;
         const [r, g, b] = interpolateColor(stops, metric);
-        this.ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.24)`;
-        this.ctx.fillRect(x, y, step, step);
+        const idx = (py * texSize + px) * 4;
+        img.data[idx] = r;
+        img.data[idx + 1] = g;
+        img.data[idx + 2] = b;
+        img.data[idx + 3] = 105; // ~0.41 opacidade bem visível sobre o mapa escuro
       }
     }
+    octx.putImageData(img, 0, 0);
 
-    // Desenha etiquetas discretas nos nós internos da grelha
-    this.ctx.font = '600 10px Satoshi, system-ui, sans-serif';
+    const nw = this.map.latLngToContainerPoint([north, west]);
+    const se = this.map.latLngToContainerPoint([south, east]);
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.drawImage(this.offscreenCanvas, nw.x, nw.y, se.x - nw.x, se.y - nw.y);
+
+    this.drawGridLabels(this.mode === 'temperature' ? 'temp' : 'humidity');
+  }
+
+  private drawGridLabels(kind: 'temp' | 'humidity' | 'wind') {
+    if (!this.grid) return;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    this.ctx.font = '600 11px Satoshi, system-ui, sans-serif';
     this.ctx.textAlign = 'center';
     this.ctx.textBaseline = 'middle';
 
-    for (let r = 1; r < this.grid.rows - 1; r++) {
-      for (let c = 1; c < this.grid.cols - 1; c++) {
-        const pt = this.grid.points[r * this.grid.cols + c];
-        if (!pt) continue;
-        const cp = this.map.latLngToContainerPoint([pt.lat, pt.lon]);
-        if (cp.x < 40 || cp.x > w - 40 || cp.y < 75 || cp.y > h - 75) continue;
+    for (const pt of this.grid.points) {
+      const cp = this.map.latLngToContainerPoint([pt.lat, pt.lon]);
+      if (cp.x < 45 || cp.x > w - 45 || cp.y < 85 || cp.y > h - 75) continue;
 
-        const text = this.mode === 'temperature' ? `${Math.round(pt.temp_c)}°C` : `${Math.round(pt.humidity_pct)}%`;
-        const rx = cp.x - 19;
-        const ry = cp.y - 9;
-        const rw = 38;
-        const rh = 18;
-        const rad = 5;
-        this.ctx.fillStyle = 'rgba(9, 12, 21, 0.72)';
-        this.ctx.beginPath();
-        this.ctx.moveTo(rx + rad, ry);
-        this.ctx.lineTo(rx + rw - rad, ry);
-        this.ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + rad);
-        this.ctx.lineTo(rx + rw, ry + rh - rad);
-        this.ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - rad, ry + rh);
-        this.ctx.lineTo(rx + rad, ry + rh);
-        this.ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - rad);
-        this.ctx.lineTo(rx, ry + rad);
-        this.ctx.quadraticCurveTo(rx, ry, rx + rad, ry);
-        this.ctx.closePath();
-        this.ctx.fill();
+      const text =
+        kind === 'temp'
+          ? `${Math.round(pt.temp_c)}°C`
+          : kind === 'humidity'
+          ? `${Math.round(pt.humidity_pct)}%`
+          : `${Math.round(pt.wind_speed_kmh)} km/h`;
 
-        this.ctx.fillStyle = '#f4f4f6';
-        this.ctx.fillText(text, cp.x, cp.y);
-      }
+      const rw = kind === 'wind' ? 54 : 40;
+      const rh = 19;
+      const rx = cp.x - rw / 2;
+      const ry = cp.y - rh / 2;
+      const rad = 6;
+
+      this.ctx.fillStyle = 'rgba(9, 12, 21, 0.78)';
+      this.ctx.beginPath();
+      this.ctx.moveTo(rx + rad, ry);
+      this.ctx.lineTo(rx + rw - rad, ry);
+      this.ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + rad);
+      this.ctx.lineTo(rx + rw, ry + rh - rad);
+      this.ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - rad, ry + rh);
+      this.ctx.lineTo(rx + rad, ry + rh);
+      this.ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - rad);
+      this.ctx.lineTo(rx, ry + rad);
+      this.ctx.quadraticCurveTo(rx, ry, rx + rad, ry);
+      this.ctx.closePath();
+      this.ctx.fill();
+
+      this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      this.ctx.lineWidth = 1;
+      this.ctx.stroke();
+
+      this.ctx.fillStyle = '#f4f4f6';
+      this.ctx.fillText(text, cp.x, cp.y);
     }
   }
 
@@ -252,34 +295,31 @@ export class WeatherCanvasController {
 
     for (const pt of this.grid.points) {
       const cp = this.map.latLngToContainerPoint([pt.lat, pt.lon]);
-      if (cp.x < 30 || cp.x > w - 30 || cp.y < 75 || cp.y > h - 75) continue;
+      if (cp.x < 30 || cp.x > w - 30 || cp.y < 85 || cp.y > h - 75) continue;
 
       const rad = (pt.wind_dir_deg * Math.PI) / 180;
-      const dx = -Math.sin(rad) * 16;
-      const dy = Math.cos(rad) * 16;
+      const dx = -Math.sin(rad) * 18;
+      const dy = Math.cos(rad) * 18;
       const [r, g, b] = interpolateColor(WIND_STOPS, pt.wind_speed_kmh);
 
       this.ctx.strokeStyle = `rgb(${r}, ${g}, ${b})`;
-      this.ctx.lineWidth = 2;
+      this.ctx.lineWidth = 2.4;
       this.ctx.beginPath();
       this.ctx.moveTo(cp.x - dx * 0.5, cp.y - dy * 0.5);
       this.ctx.lineTo(cp.x + dx * 0.5, cp.y + dy * 0.5);
       this.ctx.stroke();
-
-      this.ctx.fillStyle = '#f4f4f6';
-      this.ctx.font = '600 9px Satoshi, system-ui, sans-serif';
-      this.ctx.fillText(`${Math.round(pt.wind_speed_kmh)}`, cp.x, cp.y + 13);
     }
+    this.drawGridLabels('wind');
   }
 
   private initParticles() {
     const w = this.canvas.width;
     const h = this.canvas.height;
-    this.particles = Array.from({ length: 240 }, () => ({
+    this.particles = Array.from({ length: 280 }, () => ({
       x: Math.random() * w,
       y: Math.random() * h,
       age: Math.floor(Math.random() * 60),
-      maxAge: 45 + Math.floor(Math.random() * 55)
+      maxAge: 50 + Math.floor(Math.random() * 55)
     }));
   }
 
@@ -289,13 +329,12 @@ export class WeatherCanvasController {
       const w = this.canvas.width;
       const h = this.canvas.height;
 
-      // Desvanece suavemente o rasto anterior sem apagar o mapa abaixo
       this.ctx.globalCompositeOperation = 'destination-in';
-      this.ctx.fillStyle = 'rgba(0, 0, 0, 0.88)';
+      this.ctx.fillStyle = 'rgba(0, 0, 0, 0.89)';
       this.ctx.fillRect(0, 0, w, h);
       this.ctx.globalCompositeOperation = 'source-over';
 
-      this.ctx.lineWidth = 1.6;
+      this.ctx.lineWidth = 2.0;
       for (const p of this.particles) {
         if (p.age >= p.maxAge || p.x < 0 || p.x > w || p.y < 0 || p.y > h) {
           p.x = Math.random() * w;
@@ -310,12 +349,12 @@ export class WeatherCanvasController {
           continue;
         }
 
-        const speedScale = 0.08;
+        const speedScale = 0.095;
         const nextX = p.x + val.vx * speedScale;
         const nextY = p.y + val.vy * speedScale;
 
         const [r, g, b] = interpolateColor(WIND_STOPS, val.wind_speed_kmh);
-        this.ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.82)`;
+        this.ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.9)`;
         this.ctx.beginPath();
         this.ctx.moveTo(p.x, p.y);
         this.ctx.lineTo(nextX, nextY);
@@ -341,8 +380,8 @@ export class WeatherCanvasController {
 
   public destroy() {
     this.stopAnimation();
-    this.map.off('moveend zoomend resize', this.handleMapChange);
-    this.map.off('move', this.handleMapMove);
+    this.map.off('movestart zoomstart', this.handleMoveStart);
+    this.map.off('moveend zoomend viewreset resize', this.handleMapChange);
     if (this.canvas.parentElement) {
       this.canvas.parentElement.removeChild(this.canvas);
     }

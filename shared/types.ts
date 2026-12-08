@@ -121,6 +121,7 @@ export interface AircraftTelemetry {
 export interface LiveTrafficResponse {
   now: number;
   total: number;
+  total_global?: number;
   scope?: TrafficScope;
   sources?: string[];
   aircraft: AircraftTelemetry[];
@@ -136,6 +137,11 @@ export interface FilterParams {
   lat?: number;
   lon?: number;
   dist?: number;
+  south?: number;
+  north?: number;
+  west?: number;
+  east?: number;
+  zoom?: number;
   min_alt?: number;
   max_alt?: number;
   operator?: string;
