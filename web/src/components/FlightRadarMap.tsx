@@ -64,6 +64,7 @@ export default function FlightRadarMap({
   const rainTileRef = useRef<L.TileLayer | null>(null);
   const userMarkerRef = useRef<L.Marker | null>(null);
   const markersRef = useRef<{ [hex: string]: L.Marker }>({});
+  const lastIconHtmlRef = useRef<{ [hex: string]: string }>({});
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const weatherCtrlRef = useRef<WeatherCanvasController | null>(null);
   const liveTrailRef = useRef<{ [hex: string]: [number, number][] }>({});
@@ -347,7 +348,8 @@ export default function FlightRadarMap({
 
       const isSelected = ac.hex === selectedHex;
       const isEmergency = Boolean(ac.squawk && EMERGENCY_SQUAWKS.has(ac.squawk));
-      const rot = typeof ac.track === 'number' && !isNaN(ac.track) ? ac.track : 0;
+      const rawRot = typeof ac.track === 'number' && !isNaN(ac.track) ? ac.track : 0;
+      const rot = Math.round(rawRot / 3) * 3; // Estabiliza rotação (3°) para evitar recriação DOM constante
       const alt = typeof ac.altitude === 'number' && !isNaN(ac.altitude) ? ac.altitude : 0;
 
       const color = isEmergency
@@ -415,7 +417,10 @@ export default function FlightRadarMap({
         if (markersRef.current[ac.hex]) {
           const marker = markersRef.current[ac.hex];
           marker.setLatLng([acLat, acLon]);
-          marker.setIcon(customIcon);
+          if (lastIconHtmlRef.current[ac.hex] !== iconHtml) {
+            marker.setIcon(customIcon);
+            lastIconHtmlRef.current[ac.hex] = iconHtml;
+          }
           marker.setZIndexOffset(isEmergency ? 1200 : isSelected ? 1000 : 0);
           marker.setTooltipContent(tooltipHtml);
         } else {
@@ -426,6 +431,7 @@ export default function FlightRadarMap({
           marker.bindTooltip(tooltipHtml, { direction: 'top', offset: [0, -10], opacity: 0.96 });
           marker.on('click', () => onSelectRef.current(ac.hex));
           markersRef.current[ac.hex] = marker;
+          lastIconHtmlRef.current[ac.hex] = iconHtml;
         }
       } catch {}
     });
@@ -436,6 +442,7 @@ export default function FlightRadarMap({
           markersRef.current[hex].remove();
         } catch (_) {}
         delete markersRef.current[hex];
+        delete lastIconHtmlRef.current[hex];
       }
     });
   }, [aircraft, selectedHex, viewportTick, theme, onVisibleCountChange]);
@@ -467,7 +474,7 @@ export default function FlightRadarMap({
         iconSize: [44, 20],
         iconAnchor: [22, 10]
       });
-      L.marker([origin.lat, origin.lon], { icon: origIcon })
+      L.marker([origin.lat, origin.lon], { icon: origIcon, zIndexOffset: 900 })
         .bindTooltip(`<b>Origem: ${origin.name || origCode}</b><br>${origin.municipality || ''}, ${origin.country || ''}`)
         .addTo(group);
     }
@@ -483,7 +490,7 @@ export default function FlightRadarMap({
         iconSize: [44, 20],
         iconAnchor: [22, 10]
       });
-      L.marker([dest.lat, dest.lon], { icon: destIcon })
+      L.marker([dest.lat, dest.lon], { icon: destIcon, zIndexOffset: 900 })
         .bindTooltip(`<b>Destino: ${dest.name || destCode}</b><br>${dest.municipality || ''}, ${dest.country || ''}`)
         .addTo(group);
     }

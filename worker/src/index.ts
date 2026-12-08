@@ -243,20 +243,49 @@ export default {
           return null;
         };
 
-        const openSkyTarget = useOpenSkyBbox
-          ? `https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`
-          : `https://opensky-network.org/api/states/all`;
+        // Hubs globais quando em zoom mundial (< 5) para mostrar tráfego intercontinental em < 450ms (cache 90s)
+        const fetchGlobalHubs = async () => {
+          if (scope !== 'global' || zoom >= 5) return [];
+          const hubs = [
+            { lat: 51.5, lon: -0.1, id: 'eu' },
+            { lat: 40.7, lon: -74.0, id: 'use' },
+            { lat: 34.0, lon: -118.2, id: 'usw' },
+            { lat: 25.2, lon: 55.3, id: 'me' },
+            { lat: 35.6, lon: 139.7, id: 'asia' },
+            { lat: -23.5, lon: -46.6, id: 'sa' }
+          ];
+          const results = await Promise.all(
+            hubs.map((h) =>
+              fetchJsonWithEdgeCache(
+                `https://cache.staer.local/hub-${h.id}`,
+                `https://api.adsb.lol/v2/lat/${h.lat}/lon/${h.lon}/dist/250`,
+                90,
+                ctx,
+                2500
+              )
+            )
+          );
+          return results.flatMap((r: any) => (r && Array.isArray(r.ac) ? r.ac : []));
+        };
 
-        const openSkyCacheKey = useOpenSkyBbox
-          ? `https://cache.staer.local/opensky-bbox/${lamin}/${lomin}/${lamax}/${lomax}`
-          : `https://cache.staer.local/opensky-global`;
-
+        // OpenSky apenas no modo global se responder rápido (<= 2.2s), sem travar zooms regionais
         const fetchOpenSky =
-          scope === 'global'
-            ? fetchJsonWithEdgeCache(openSkyCacheKey, openSkyTarget, 15, ctx, 5200)
+          scope === 'global' && zoom < 5
+            ? fetchJsonWithEdgeCache(
+                `https://cache.staer.local/opensky-global`,
+                `https://opensky-network.org/api/states/all`,
+                20,
+                ctx,
+                2200
+              )
             : Promise.resolve(null);
 
-        const [deeData, regionalRes, openSkyData] = await Promise.all([fetchDee, fetchRegionalAdsb(), fetchOpenSky]);
+        const [deeData, regionalRes, globalHubList, openSkyData] = await Promise.all([
+          fetchDee,
+          fetchRegionalAdsb(),
+          fetchGlobalHubs(),
+          fetchOpenSky
+        ]);
 
         const merged = new Map<string, any>();
         const activeSources: string[] = [];
@@ -300,14 +329,20 @@ export default {
           }
         }
 
-        // B. adsb.fi / adsb.lol Regional (250 NM com modelo específico, matrícula, OAT, vento)
-        if (regionalRes && Array.isArray(regionalRes.list)) {
-          activeSources.push(regionalRes.tag);
-          for (const ac of regionalRes.list) {
+        // B. adsb.fi / adsb.lol Regional & Hubs Globais (com modelo específico, matrícula, OAT, vento)
+        const combinedAdsb = [
+          ...(globalHubList || []),
+          ...(regionalRes && Array.isArray(regionalRes.list) ? regionalRes.list : [])
+        ];
+        if (combinedAdsb.length > 0) {
+          activeSources.push(regionalRes?.tag || 'adsb_lol_global');
+          for (const ac of combinedAdsb) {
             const hex = (ac.hex || '').trim().toLowerCase();
             const lat = ac.lat;
             const lon = ac.lon;
             if (!hex || typeof lat !== 'number' || typeof lon !== 'number') continue;
+            // Ignora torres de solo / balizas aeroportuárias (TWR / GND)
+            if (ac.t === 'TWR' || ac.t === 'GND' || ac.r === 'TWR') continue;
 
             const speedKt = typeof ac.gs === 'number' ? Math.round(ac.gs) : null;
             const altBaro = sanitizeAltFt(ac.alt_baro, speedKt);
