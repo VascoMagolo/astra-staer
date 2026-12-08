@@ -1,8 +1,9 @@
 /**
  * STAER — Cloudflare Worker Edge Gateway & Ingestion Engine
- * - Serve API de telemetria com cache de borda (TTL 2s)
- * - Executa gravação agendada de snapshots no Supabase a cada minuto (UC06)
- * - Sincroniza posições e aeronaves com a base de dados Supabase (PostgreSQL/PostGIS) - ZERO CARTÃO DE CRÉDITO
+ * - API Global de Telemetria (OpenSky Global + adsb.fi Regional + Estação DEE/ISEP)
+ * - Enriquecimento Multi-API em /api/aircraft/:hex (Planespotters + adsbdb + hexdb + OpenSky Tracks)
+ * - Grelha Meteorológica em Tempo Real em /api/weather-grid (Open-Meteo: Vento, Temperatura, Humidade)
+ * - Cron Trigger de 1 minuto para snapshots no Supabase (PostgreSQL JSONB) - Zero R2, Zero Cartão
  */
 
 import { createClient } from '@supabase/supabase-js';
@@ -21,6 +22,8 @@ export interface Env {
   SUPABASE_PUBLISHABLE_KEY?: string;
   SUPABASE_ANON_KEY?: string;
 }
+
+const CONTACT_UA = 'STAER-FlightRadar/2.0 (+https://github.com/VascoMagolo/astra-staer)';
 
 // Funções de Cálculo Eletromagnético e Geodésico
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -43,14 +46,43 @@ function calculateAzimuth(latRx: number, lonRx: number, latTx: number, lonTx: nu
   return (Math.atan2(y, x) * (180 / Math.PI) + 360.0) % 360.0;
 }
 
+function calculateElevation(groundKm: number, altAircraftM: number, altStationM: number): number {
+  const deltaHKm = (altAircraftM - altStationM) / 1000.0;
+  if (groundKm <= 0.001) return deltaHKm >= 0 ? 90.0 : -90.0;
+  return Math.atan2(deltaHKm, groundKm) * (180 / Math.PI);
+}
+
+async function fetchJsonWithEdgeCache(cacheKeyUrl: string, targetUrl: string, ttlSeconds: number, ctx: ExecutionContext): Promise<any | null> {
+  const cache = caches.default;
+  const cacheReq = new Request(cacheKeyUrl, { method: 'GET' });
+  const cached = await cache.match(cacheReq);
+  if (cached) {
+    return await cached.json();
+  }
+
+  try {
+    const res = await fetch(targetUrl, {
+      headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    const toCache = new Response(text, {
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': `public, max-age=${ttlSeconds}, s-maxage=${ttlSeconds}`
+      }
+    });
+    ctx.waitUntil(cache.put(cacheReq, toCache));
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 export default {
-  /**
-   * 1. ROTAS HTTP (API REST na Borda com Cache de 2 segundos)
-   */
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
-    // Cabeçalhos CORS
     const corsHeaders = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -62,15 +94,15 @@ export default {
       return new Response(null, { headers: corsHeaders });
     }
 
-    // Endpoint: Coordenadas da Antena do DEE
+    // 1. ESTAÇÃO RECETORA DEE / ISEP
     if (url.pathname === '/api/receiver') {
       return new Response(
         JSON.stringify({
           id: 'rx_dee',
           name: 'Estação SSR DEE - ISEP (Porto)',
-          lat: env.STATION_LAT,
-          lon: env.STATION_LON,
-          altitude_m: env.STATION_ALT_M,
+          lat: Number(env.STATION_LAT),
+          lon: Number(env.STATION_LON),
+          altitude_m: Number(env.STATION_ALT_M),
           frequency_mhz: 1090.0,
           gain_db: 49.6
         }),
@@ -78,89 +110,494 @@ export default {
       );
     }
 
-    // Endpoint: Telemetria em Tempo Real com Edge Cache
+    // 2. TELEMETRIA AO VIVO (GLOBAL OPENSKY + REGIONAL ADSB.FI + DEE DUMP1090)
     if (url.pathname === '/api/live-traffic') {
-      const cache = caches.default;
-      const cacheKey = new Request(url.toString(), request);
-      let response = await cache.match(cacheKey);
+      const scope = (url.searchParams.get('scope') || 'global').toLowerCase();
+      const stationLat = Number(env.STATION_LAT);
+      const stationLon = Number(env.STATION_LON);
+      const stationAltM = Number(env.STATION_ALT_M);
 
-      if (!response) {
-        try {
-          const dumpRes = await fetch(env.DUMP1090_URL, {
-            headers: { 'User-Agent': 'STAER-Cloudflare-Worker/2.0' }
-          });
+      const reqLat = parseFloat(url.searchParams.get('lat') || String(stationLat));
+      const reqLon = parseFloat(url.searchParams.get('lon') || String(stationLon));
+      const focusLat = isNaN(reqLat) ? stationLat : Math.max(-85, Math.min(85, reqLat));
+      const focusLon = isNaN(reqLon) ? stationLon : Math.max(-180, Math.min(180, reqLon));
+      const reqDist = Math.min(250, Math.max(25, parseInt(url.searchParams.get('dist') || '250', 10) || 250));
 
-          if (!dumpRes.ok) {
-            throw new Error(`Dump1090 retornou status ${dumpRes.status}`);
-          }
+      // Arredonda coordenadas de foco para 0.5° para maximizar cache de borda
+      const snapLat = Math.round(focusLat * 2) / 2;
+      const snapLon = Math.round(focusLon * 2) / 2;
 
-          const rawData: any = await dumpRes.json();
-          const rawList = rawData.aircraft || [];
-          const nowUtc = new Date().toISOString();
+      const minAlt = url.searchParams.get('min_alt') ? Number(url.searchParams.get('min_alt')) : null;
+      const maxAlt = url.searchParams.get('max_alt') ? Number(url.searchParams.get('max_alt')) : null;
+      const minRssi = url.searchParams.get('min_rssi') ? Number(url.searchParams.get('min_rssi')) : null;
+      const operatorFilter = url.searchParams.get('operator')?.trim().toUpperCase() || null;
 
-          const processed = rawList.map((ac: any) => {
-            const hex = (ac.hex || '').trim().toLowerCase();
-            const lat = ac.lat;
-            const lon = ac.lon;
-            const altFt = ac.altitude;
-            let distKm: number | null = null;
-            let azimuth: number | null = null;
-            let pNorm: number | null = null;
+      try {
+        const fetchDee = fetchJsonWithEdgeCache(
+          `https://cache.staer.local/dee-dump1090`,
+          env.DUMP1090_URL,
+          2,
+          ctx
+        );
 
-            if (lat !== undefined && lon !== undefined) {
-              distKm = Math.round(haversineKm(env.STATION_LAT, env.STATION_LON, lat, lon) * 100) / 100;
-              azimuth = Math.round(calculateAzimuth(env.STATION_LAT, env.STATION_LON, lat, lon) * 10) / 10;
-              const rssi = ac.rssi ?? -30.0;
-              pNorm = distKm > 0 ? Math.round((rssi + 20 * Math.log10(distKm)) * 100) / 100 : rssi;
-            }
+        const fetchAdsbFi =
+          scope !== 'dee'
+            ? fetchJsonWithEdgeCache(
+                `https://cache.staer.local/adsbfi/${snapLat}/${snapLon}/${reqDist}`,
+                `https://opendata.adsb.fi/api/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
+                4,
+                ctx
+              )
+            : Promise.resolve(null);
 
-            return {
+        const fetchOpenSky =
+          scope === 'global'
+            ? fetchJsonWithEdgeCache(
+                `https://cache.staer.local/opensky-global`,
+                `https://opensky-network.org/api/states/all`,
+                15,
+                ctx
+              )
+            : Promise.resolve(null);
+
+        const [deeData, adsbFiData, openSkyData] = await Promise.all([fetchDee, fetchAdsbFi, fetchOpenSky]);
+
+        const merged = new Map<string, any>();
+        const activeSources: string[] = [];
+
+        // A. OpenSky Global (base mundial gratuita)
+        if (openSkyData && Array.isArray(openSkyData.states)) {
+          activeSources.push('opensky');
+          for (const st of openSkyData.states) {
+            const hex = (st[0] || '').trim().toLowerCase();
+            const lon = st[5];
+            const lat = st[6];
+            if (!hex || typeof lat !== 'number' || typeof lon !== 'number') continue;
+
+            const altM = typeof st[7] === 'number' ? st[7] : (typeof st[13] === 'number' ? st[13] : null);
+            const altFt = altM !== null ? Math.round(altM * 3.28084) : null;
+            const velocityMs = st[9];
+            const speedKt = typeof velocityMs === 'number' ? Math.round(velocityMs * 1.94384) : null;
+            const track = typeof st[10] === 'number' ? Math.round(st[10] * 10) / 10 : null;
+            const vertMs = st[11];
+            const vertFpm = typeof vertMs === 'number' ? Math.round(vertMs * 196.85) : null;
+
+            merged.set(hex, {
               hex,
-              callsign: ac.flight ? ac.flight.trim() : null,
+              callsign: st[1] ? String(st[1]).trim() || null : null,
               lat,
               lon,
               altitude: altFt,
-              speed: ac.speed,
-              track: ac.track,
-              vert_rate: ac.vert_rate,
-              squawk: ac.squawk,
-              rssi: ac.rssi ?? -30.0,
+              speed: speedKt,
+              track,
+              vert_rate: vertFpm,
+              squawk: st[14] || null,
+              rssi: -30.0,
+              distance_km: null,
+              distance_nm: null,
+              azimuth: null,
+              elevation: null,
+              p_norm: null,
+              origin_country: st[2] || null,
+              source: 'opensky'
+            });
+          }
+        }
+
+        // B. adsb.fi Regional (250 NM com modelo específico, matrícula, OAT, vento)
+        if (adsbFiData && Array.isArray(adsbFiData.aircraft)) {
+          activeSources.push('adsb_fi');
+          for (const ac of adsbFiData.aircraft) {
+            const hex = (ac.hex || '').trim().toLowerCase();
+            const lat = ac.lat;
+            const lon = ac.lon;
+            if (!hex || typeof lat !== 'number' || typeof lon !== 'number') continue;
+
+            const altBaro = typeof ac.alt_baro === 'number' ? ac.alt_baro : (ac.alt_baro === 'ground' ? 0 : null);
+            const existing = merged.get(hex);
+
+            merged.set(hex, {
+              ...(existing || {}),
+              hex,
+              callsign: (ac.flight ? String(ac.flight).trim() : null) || existing?.callsign || null,
+              lat,
+              lon,
+              altitude: altBaro ?? existing?.altitude ?? null,
+              speed: typeof ac.gs === 'number' ? Math.round(ac.gs) : (existing?.speed ?? null),
+              track: typeof ac.track === 'number' ? Math.round(ac.track * 10) / 10 : (existing?.track ?? null),
+              vert_rate: typeof ac.baro_rate === 'number' ? ac.baro_rate : (existing?.vert_rate ?? null),
+              squawk: ac.squawk || existing?.squawk || null,
+              rssi: typeof ac.rssi === 'number' ? ac.rssi : (existing?.rssi ?? -30.0),
+              distance_km: existing?.distance_km ?? null,
+              distance_nm: existing?.distance_nm ?? null,
+              azimuth: existing?.azimuth ?? null,
+              elevation: existing?.elevation ?? null,
+              p_norm: existing?.p_norm ?? null,
+              registration: ac.r || existing?.registration || null,
+              type_code: ac.t || existing?.type_code || null,
+              model: ac.desc || existing?.model || null,
+              operator: ac.ownOp || existing?.operator || null,
+              wind_dir: typeof ac.wd === 'number' ? ac.wd : null,
+              wind_speed_kt: typeof ac.ws === 'number' ? ac.ws : null,
+              oat_c: typeof ac.oat === 'number' ? ac.oat : null,
+              mach: typeof ac.mach === 'number' ? ac.mach : null,
+              source: 'adsb_fi'
+            });
+          }
+        }
+
+        // C. Estação Terrestre DEE / ISEP (Prioridade Máxima Rádio 1090 MHz)
+        if (deeData && Array.isArray(deeData.aircraft)) {
+          activeSources.push('rx_dee');
+          for (const ac of deeData.aircraft) {
+            const hex = (ac.hex || '').trim().toLowerCase();
+            if (!hex) continue;
+            const lat = ac.lat;
+            const lon = ac.lon;
+            const altFt = typeof ac.altitude === 'number' ? ac.altitude : null;
+            const existing = merged.get(hex);
+
+            let distKm: number | null = null;
+            let azimuth: number | null = null;
+            let elevation: number | null = null;
+            let pNorm: number | null = null;
+            const rssi = typeof ac.rssi === 'number' ? ac.rssi : -30.0;
+
+            if (typeof lat === 'number' && typeof lon === 'number') {
+              distKm = Math.round(haversineKm(stationLat, stationLon, lat, lon) * 100) / 100;
+              const altM = altFt !== null ? altFt * 0.3048 : stationAltM;
+              azimuth = Math.round(calculateAzimuth(stationLat, stationLon, lat, lon) * 10) / 10;
+              elevation = Math.round(calculateElevation(distKm, altM, stationAltM) * 10) / 10;
+              pNorm = distKm > 0.001 ? Math.round((rssi + 20 * Math.log10(distKm)) * 100) / 100 : rssi;
+            }
+
+            merged.set(hex, {
+              ...(existing || {}),
+              hex,
+              callsign: (ac.flight ? String(ac.flight).trim() : null) || existing?.callsign || null,
+              lat: typeof lat === 'number' ? lat : (existing?.lat ?? null),
+              lon: typeof lon === 'number' ? lon : (existing?.lon ?? null),
+              altitude: altFt ?? existing?.altitude ?? null,
+              speed: typeof ac.speed === 'number' ? Math.round(ac.speed) : (existing?.speed ?? null),
+              track: typeof ac.track === 'number' ? Math.round(ac.track * 10) / 10 : (existing?.track ?? null),
+              vert_rate: typeof ac.vert_rate === 'number' ? ac.vert_rate : (existing?.vert_rate ?? null),
+              squawk: ac.squawk || existing?.squawk || null,
+              rssi,
               distance_km: distKm,
-              distance_nm: distKm ? Math.round(distKm * 0.539957 * 10) / 10 : null,
+              distance_nm: distKm !== null ? Math.round(distKm * 0.539957 * 10) / 10 : null,
               azimuth,
-              p_norm: pNorm
-            };
-          });
+              elevation,
+              p_norm: pNorm,
+              source: 'rx_dee'
+            });
+          }
+        }
 
-          const payload = {
-            now: rawData.now || Math.floor(Date.now() / 1000),
-            total: processed.length,
-            aircraft: processed,
-            station: {
-              lat: env.STATION_LAT,
-              lon: env.STATION_LON,
-              name: 'DEE / ISEP (Porto)'
-            }
-          };
+        let results = Array.from(merged.values());
 
-          response = new Response(JSON.stringify(payload), {
-            headers: {
-              ...corsHeaders,
-              'Cache-Control': 'public, max-age=2, s-maxage=2'
-            }
-          });
-
-          // Regista na cache de borda por 2 segundos
-          ctx.waitUntil(cache.put(cacheKey, response.clone()));
-        } catch (err: any) {
-          return new Response(
-            JSON.stringify({ error: 'Erro ao contactar fonte Modo S', details: err.message }),
-            { status: 502, headers: corsHeaders }
+        if (minAlt !== null) {
+          results = results.filter((a) => typeof a.altitude === 'number' && a.altitude >= minAlt);
+        }
+        if (maxAlt !== null) {
+          results = results.filter((a) => typeof a.altitude === 'number' && a.altitude <= maxAlt);
+        }
+        if (minRssi !== null) {
+          results = results.filter((a) => typeof a.rssi === 'number' && a.rssi >= minRssi);
+        }
+        if (operatorFilter) {
+          results = results.filter(
+            (a) =>
+              (a.callsign && a.callsign.toUpperCase().includes(operatorFilter)) ||
+              (a.operator && a.operator.toUpperCase().includes(operatorFilter))
           );
+        }
+
+        const payload = {
+          now: deeData?.now || Math.floor(Date.now() / 1000),
+          total: results.length,
+          scope,
+          sources: activeSources,
+          aircraft: results,
+          station: {
+            lat: stationLat,
+            lon: stationLon,
+            name: 'DEE / ISEP (Porto)'
+          }
+        };
+
+        return new Response(JSON.stringify(payload), {
+          headers: {
+            ...corsHeaders,
+            'Cache-Control': 'public, max-age=2, s-maxage=2'
+          }
+        });
+      } catch (err: any) {
+        return new Response(
+          JSON.stringify({ error: 'Erro ao contactar fontes Modo S', details: err.message }),
+          { status: 502, headers: corsHeaders }
+        );
+      }
+    }
+
+    // 3. DETALHE ENRIQUECIDO DE AERONAVE (FOTOS REAIS + MODELO + ROTA + TRAJETO)
+    if (url.pathname.startsWith('/api/aircraft/')) {
+      const hex = url.pathname.replace('/api/aircraft/', '').trim().toLowerCase();
+      const callsign = url.searchParams.get('callsign')?.trim().toUpperCase() || '';
+
+      if (!hex || !/^[0-9a-f]{4,8}$/.test(hex)) {
+        return new Response(JSON.stringify({ error: 'Código ICAO hex inválido' }), {
+          status: 400,
+          headers: corsHeaders
+        });
+      }
+
+      const cacheKey = `https://cache.staer.local/aircraft-v2/${hex}/${callsign || 'nocall'}`;
+      const cache = caches.default;
+      const cacheReq = new Request(cacheKey, { method: 'GET' });
+      const cached = await cache.match(cacheReq);
+      if (cached) {
+        return cached;
+      }
+
+      const [psRes, adsbAcRes, adsbRouteRes, openskyTrackRes] = await Promise.allSettled([
+        fetch(`https://api.planespotters.net/pub/photos/hex/${hex}`, {
+          headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
+        }),
+        fetch(`https://api.adsbdb.com/v0/aircraft/${hex}`, {
+          headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
+        }),
+        callsign
+          ? fetch(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`, {
+              headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
+            })
+          : Promise.resolve(null),
+        fetch(`https://opensky-network.org/api/tracks/all?icao24=${hex}&time=0`, {
+          headers: { 'User-Agent': CONTACT_UA, 'Accept': 'application/json' }
+        })
+      ]);
+
+      let metadata: any = {};
+      let photo: any = null;
+      let route: any = null;
+      let trail: any[] = [];
+
+      // A. Metadados do avião (adsbdb)
+      let adsbPhotoFallback: string | null = null;
+      if (adsbAcRes.status === 'fulfilled' && adsbAcRes.value && adsbAcRes.value.ok) {
+        try {
+          const json: any = await adsbAcRes.value.json();
+          const ac = json?.response?.aircraft;
+          if (ac) {
+            metadata = {
+              registration: ac.registration || null,
+              manufacturer: ac.manufacturer || null,
+              model: ac.type || null,
+              type_code: ac.icao_type || null,
+              operator: ac.registered_owner || null,
+              operator_icao: ac.registered_owner_operator_flag_code || null,
+              country: ac.registered_owner_country_name || null
+            };
+            adsbPhotoFallback = ac.url_photo || ac.url_photo_thumbnail || null;
+          }
+        } catch {}
+      }
+
+      // Fallback metadata em hexdb.io se adsbdb falhar
+      if (!metadata.model) {
+        try {
+          const hRes = await fetch(`https://hexdb.io/api/v1/aircraft/${hex}`, {
+            headers: { 'User-Agent': CONTACT_UA }
+          });
+          if (hRes.ok) {
+            const hJson: any = await hRes.json();
+            metadata = {
+              registration: hJson.Registration || metadata.registration || null,
+              manufacturer: hJson.Manufacturer || metadata.manufacturer || null,
+              model: hJson.Type || metadata.model || null,
+              type_code: hJson.ICAOTypeCode || metadata.type_code || null,
+              operator: hJson.RegisteredOwners || metadata.operator || null,
+              operator_icao: hJson.OperatorFlagCode || metadata.operator_icao || null
+            };
+          }
+        } catch {}
+      }
+
+      // B. Fotografia real correta (Planespotters.net -> fallback adsbdb)
+      if (psRes.status === 'fulfilled' && psRes.value && psRes.value.ok) {
+        try {
+          const psJson: any = await psRes.value.json();
+          const photos = psJson?.photos || [];
+          if (photos.length > 0) {
+            const p = photos[0];
+            const imgUrl = p.thumbnail_large?.src || p.thumbnail?.src;
+            if (imgUrl) {
+              photo = {
+                image_url: imgUrl,
+                thumbnail_url: p.thumbnail?.src || imgUrl,
+                photographer: p.photographer || 'Planespotters.net',
+                source: 'Planespotters.net',
+                link: p.link || undefined
+              };
+            }
+          }
+        } catch {}
+      }
+      if (!photo && adsbPhotoFallback) {
+        photo = {
+          image_url: adsbPhotoFallback,
+          thumbnail_url: adsbPhotoFallback,
+          photographer: 'Airport-Data.com',
+          source: 'adsbdb'
+        };
+      }
+
+      // C. Rota Origem -> Destino (adsbdb callsign)
+      if (adsbRouteRes.status === 'fulfilled' && adsbRouteRes.value && adsbRouteRes.value.ok) {
+        try {
+          const rJson: any = await adsbRouteRes.value.json();
+          const fr = rJson?.response?.flightroute;
+          if (fr && (fr.origin || fr.destination)) {
+            route = {
+              callsign: fr.callsign || callsign,
+              callsign_iata: fr.callsign_iata || null,
+              airline_name: fr.airline?.name || null,
+              origin: fr.origin
+                ? {
+                    iata: fr.origin.iata_code || null,
+                    icao: fr.origin.icao_code || null,
+                    name: fr.origin.name || null,
+                    municipality: fr.origin.municipality || null,
+                    country: fr.origin.country_name || null,
+                    lat: fr.origin.latitude,
+                    lon: fr.origin.longitude
+                  }
+                : null,
+              destination: fr.destination
+                ? {
+                    iata: fr.destination.iata_code || null,
+                    icao: fr.destination.icao_code || null,
+                    name: fr.destination.name || null,
+                    municipality: fr.destination.municipality || null,
+                    country: fr.destination.country_name || null,
+                    lat: fr.destination.latitude,
+                    lon: fr.destination.longitude
+                  }
+                : null
+            };
+            if (!metadata.operator && fr.airline?.name) {
+              metadata.operator = fr.airline.name;
+            }
+          }
+        } catch {}
+      }
+
+      // D. Trajeto histórico recente (OpenSky Tracks API)
+      if (openskyTrackRes.status === 'fulfilled' && openskyTrackRes.value && openskyTrackRes.value.ok) {
+        try {
+          const tJson: any = await openskyTrackRes.value.json();
+          if (Array.isArray(tJson?.path)) {
+            trail = tJson.path
+              .filter((pt: any) => typeof pt[1] === 'number' && typeof pt[2] === 'number')
+              .map((pt: any) => ({
+                time: new Date((pt[0] || 0) * 1000).toISOString(),
+                lat: pt[1],
+                lon: pt[2],
+                alt: typeof pt[3] === 'number' ? Math.round(pt[3] * 3.28084) : null
+              }));
+          }
+        } catch {}
+      }
+
+      const finalResponse = new Response(
+        JSON.stringify({ hex, metadata, photo, route, trail }),
+        {
+          headers: {
+            ...corsHeaders,
+            'Cache-Control': 'public, max-age=60, s-maxage=60'
+          }
+        }
+      );
+
+      ctx.waitUntil(cache.put(cacheReq, finalResponse.clone()));
+      return finalResponse;
+    }
+
+    // 4. GRELHA METEOROLÓGICA MUNDIAL (OPEN-METEO: VENTO, TEMPERATURA, HUMIDADE)
+    if (url.pathname === '/api/weather-grid') {
+      const rawS = parseFloat(url.searchParams.get('south') || '36.5');
+      const rawN = parseFloat(url.searchParams.get('north') || '44.5');
+      const rawW = parseFloat(url.searchParams.get('west') || '-13.5');
+      const rawE = parseFloat(url.searchParams.get('east') || '-3.5');
+
+      const south = Math.max(-82, Math.min(82, isNaN(rawS) ? 36.5 : rawS));
+      const north = Math.max(south + 0.5, Math.min(84, isNaN(rawN) ? 44.5 : rawN));
+      const west = Math.max(-180, Math.min(179, isNaN(rawW) ? -13.5 : rawW));
+      const east = Math.max(west + 0.5, Math.min(180, isNaN(rawE) ? -3.5 : rawE));
+
+      // Arredonda a 0.5° para maximizar acerto na cache
+      const rHalf = (v: number) => Math.round(v * 2) / 2;
+      const s = rHalf(south);
+      const n = Math.max(s + 0.5, rHalf(north));
+      const w = rHalf(west);
+      const e = Math.max(w + 0.5, rHalf(east));
+
+      const rows = 7;
+      const cols = 7;
+      const lats: number[] = [];
+      const lons: number[] = [];
+
+      for (let r = 0; r < rows; r++) {
+        const lat = s + ((n - s) * r) / (rows - 1);
+        for (let c = 0; c < cols; c++) {
+          const lon = w + ((e - w) * c) / (cols - 1);
+          lats.push(Number(lat.toFixed(3)));
+          lons.push(Number(lon.toFixed(3)));
         }
       }
 
-      return response;
+      const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lats.join(',')}&longitude=${lons.join(',')}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh`;
+      const data = await fetchJsonWithEdgeCache(
+        `https://cache.staer.local/om-grid/${s}/${n}/${w}/${e}`,
+        omUrl,
+        300,
+        ctx
+      );
+
+      if (!data) {
+        return new Response(JSON.stringify({ error: 'Falha ao contactar Open-Meteo' }), {
+          status: 502,
+          headers: corsHeaders
+        });
+      }
+
+      const arr = Array.isArray(data) ? data : [data];
+      const points = arr.map((item: any, idx: number) => ({
+        lat: lats[idx],
+        lon: lons[idx],
+        temp_c: item?.current?.temperature_2m ?? 0,
+        humidity_pct: item?.current?.relative_humidity_2m ?? 0,
+        wind_speed_kmh: item?.current?.wind_speed_10m ?? 0,
+        wind_dir_deg: item?.current?.wind_direction_10m ?? 0
+      }));
+
+      return new Response(
+        JSON.stringify({
+          rows,
+          cols,
+          south: s,
+          north: n,
+          west: w,
+          east: e,
+          fetched_at: new Date().toISOString(),
+          points
+        }),
+        {
+          headers: {
+            ...corsHeaders,
+            'Cache-Control': 'public, max-age=300, s-maxage=300'
+          }
+        }
+      );
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -170,7 +607,7 @@ export default {
       });
     }
 
-    // Se NÃO for uma rota de API (/api/*), serve os ficheiros estáticos do Frontend (React SPA)
+    // Ficheiros Estáticos do Frontend (React SPA)
     if (env.ASSETS) {
       return await env.ASSETS.fetch(request);
     }
@@ -181,18 +618,14 @@ export default {
   },
 
   /**
-   * 2. TAREFA AGENDADA (CRON TRIGGER A CADA 1 MINUTO — UC06)
-   * Grava snapshots no Cloudflare R2 e persiste posições no Supabase
+   * TAREFA AGENDADA (CRON TRIGGER A CADA 1 MINUTO — UC06)
+   * Persiste snapshots no Supabase (PostgreSQL JSONB) - Zero R2, Zero Cartão
    */
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     const now = new Date();
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const key = `snapshots/${now.getUTCFullYear()}/${pad(now.getUTCMonth() + 1)}/${pad(now.getUTCDate())}/${pad(now.getUTCHours())}-${pad(now.getUTCMinutes())}.json`;
-
     try {
-      // 1. Descarrega payload do dump1090 da bancada
       const res = await fetch(env.DUMP1090_URL, {
-        headers: { 'User-Agent': 'STAER-Cron-Recorder/2.0' }
+        headers: { 'User-Agent': CONTACT_UA }
       });
 
       if (!res.ok) {
@@ -200,16 +633,12 @@ export default {
         return;
       }
 
-      const jsonText = await res.text();
-      const rawData = JSON.parse(jsonText);
-
-      // 2. Persiste snapshot e posições no Supabase (Zero R2, 100% gratuito sem cartão)
+      const rawData: any = await res.json();
       const secretKey = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
       if (env.SUPABASE_URL && secretKey) {
         const supabase = createClient(env.SUPABASE_URL, secretKey);
         const aircraftList = rawData.aircraft || [];
 
-        // Guarda o snapshot bruto como JSONB na tabela 'snapshots' do Supabase
         await supabase.from('snapshots').insert({
           recorded_at: now.toISOString(),
           aircraft_count: aircraftList.length,
@@ -227,7 +656,6 @@ export default {
         if (aircraftRows.length > 0) {
           await supabase.from('aircraft').upsert(aircraftRows, { onConflict: 'hex' });
         }
-        console.log(`[SUPABASE CRON] Snapshot gravado no PostgreSQL: ${aircraftList.length} aeronaves.`);
       }
     } catch (err: any) {
       console.error(`[CRON EXCEPTION] Falha ao processar snapshot: ${err.message}`);

@@ -3,10 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>STAER — Radar de Telemetria Modo S</title>
+    <title>STAER — Radar Global de Telemetria Modo S</title>
     <!-- Fonte Satoshi -->
     <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <style>
       :root {
         --font-sans: 'Satoshi', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -21,6 +20,29 @@
         font-family: var(--font-sans);
         letter-spacing: -0.015em;
         -webkit-font-smoothing: antialiased;
+      }
+      .leaflet-tooltip {
+        background: rgba(13, 17, 28, 0.92) !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        color: #f4f4f6 !important;
+        border-radius: 8px !important;
+        padding: 6px 10px !important;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55) !important;
+        backdrop-filter: blur(12px);
+      }
+      .leaflet-tooltip-top:before {
+        border-top-color: rgba(13, 17, 28, 0.92) !important;
+      }
+      .leaflet-control-zoom a {
+        background: rgba(13, 17, 28, 0.85) !important;
+        color: #f4f4f6 !important;
+        border-color: rgba(255, 255, 255, 0.1) !important;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation-duration: 0.01ms !important;
+          transition-duration: 0.01ms !important;
+        }
       }
     </style>
   </head>

@@ -1,6 +1,6 @@
 /**
  * STAER — Biblioteca Geodésica e Eletromagnética em TypeScript (.ts)
- * Cálculos matemáticos de Haversine, Distância Oblíqua 3D, Azimute e FSPL.
+ * Cálculos matemáticos de Haversine, Distância Oblíqua 3D, Azimute, FSPL e Arcos Ortodrómicos.
  */
 
 export const STATION_COORDINATES = {
@@ -25,6 +25,67 @@ export function haversineDistanceKm(lat1: number, lon1: number, lat2: number, lo
 
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
+}
+
+/**
+ * Interpolação esférica (Grande Círculo / Ortodrómica) para desenhar rotas aéreas curvas no mapa
+ */
+export function buildGreatCircleArc(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+  segments: number = 48
+): [number, number][] {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const toDeg = (rad: number) => (rad * 180) / Math.PI;
+
+  const p1 = toRad(lat1);
+  const l1 = toRad(lon1);
+  const p2 = toRad(lat2);
+  const l2 = toRad(lon2);
+
+  const x1 = Math.cos(p1) * Math.cos(l1);
+  const y1 = Math.cos(p1) * Math.sin(l1);
+  const z1 = Math.sin(p1);
+
+  const x2 = Math.cos(p2) * Math.cos(l2);
+  const y2 = Math.cos(p2) * Math.sin(l2);
+  const z2 = Math.sin(p2);
+
+  const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2));
+  const omega = Math.acos(dot);
+
+  if (omega < 0.0001) {
+    return [
+      [lat1, lon1],
+      [lat2, lon2]
+    ];
+  }
+
+  const sinOmega = Math.sin(omega);
+  const points: [number, number][] = [];
+
+  for (let i = 0; i <= segments; i++) {
+    const f = i / segments;
+    const a = Math.sin((1 - f) * omega) / sinOmega;
+    const b = Math.sin(f * omega) / sinOmega;
+
+    const x = a * x1 + b * x2;
+    const y = a * y1 + b * y2;
+    const z = a * z1 + b * z2;
+
+    const lat = toDeg(Math.atan2(z, Math.sqrt(x * x + y * y)));
+    let lon = toDeg(Math.atan2(y, x));
+    if (points.length > 0) {
+      const prevLon = points[points.length - 1][1];
+      while (lon - prevLon > 180) lon -= 360;
+      while (lon - prevLon < -180) lon += 360;
+    }
+    points.push([lat, lon]);
+  }
+
+  return points;
 }
 
 /**

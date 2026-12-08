@@ -26,6 +26,7 @@ STATION_LON = -8.6080
 STATION_ALT_M = 150.0
 DUMP1090_URL = "https://ads-b.jcboliveira.xyz/dump1090/data/aircraft.json"
 DUMP1090_RECEIVER_URL = "https://ads-b.jcboliveira.xyz/dump1090/data/receiver.json"
+CONTACT_UA = "STAER-FlightRadar/2.0 (+https://github.com/VascoMagolo/astra-staer)"
 
 # Supabase (Configuração opcional em nuvem)
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
@@ -170,9 +171,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Cache em memória para telemetria (TTL 2 segundos)
+# Caches em memória por fonte
 latest_telemetry_cache: Dict[str, Any] = {"now": 0, "aircraft": []}
 cache_timestamp: float = 0.0
+opensky_cache: Dict[str, Any] = {"ts": 0.0, "states": []}
+adsbfi_cache: Dict[str, Any] = {}
+weather_cache: Dict[str, Any] = {}
 
 async def sync_to_supabase(records: List[Dict[str, Any]], now_utc: str):
     """Sincroniza aeronaves e posições ativas com o Supabase de forma assíncrona."""
@@ -211,22 +215,32 @@ def get_receiver_station():
 
 @app.get("/api/live-traffic")
 async def get_live_traffic(
+    scope: str = "global",
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
+    dist: int = 250,
     min_alt: Optional[int] = None,
     max_alt: Optional[int] = None,
     operator: Optional[str] = None,
     min_rssi: Optional[float] = None
 ):
     """
-    Recolhe o aircraft.json do dump1090 da bancada, normaliza os dados,
-    calcula as grandezas espaciais face à antena do DEE e persiste em SQLite WAL.
+    Telemetria em tempo real multi-fonte (Global OpenSky + Regional adsb.fi + Antena DEE),
+    com enriquecimento direto de modelo/matrícula e persistência em SQLite WAL.
     """
-    global latest_telemetry_cache, cache_timestamp
+    global latest_telemetry_cache, cache_timestamp, opensky_cache, adsbfi_cache
     now_ts = asyncio.get_event_loop().time()
+    scope_clean = scope.lower().strip()
+    focus_lat = max(-85.0, min(85.0, lat if lat is not None else STATION_LAT))
+    focus_lon = max(-180.0, min(180.0, lon if lon is not None else STATION_LON))
+    snap_lat = round(focus_lat * 2) / 2
+    snap_lon = round(focus_lon * 2) / 2
+    req_dist = max(25, min(250, dist))
 
-    # Atualiza se a cache tiver mais de 2 segundos
+    # 1. Estação DEE (TTL 2s)
     if now_ts - cache_timestamp > 2.0 or not latest_telemetry_cache["aircraft"]:
         try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
+            async with httpx.AsyncClient(timeout=4.0, headers={"User-Agent": CONTACT_UA}) as client:
                 res = await client.get(DUMP1090_URL)
                 if res.status_code == 200:
                     raw_data = res.json()
@@ -242,8 +256,8 @@ async def get_live_traffic(
                         if not hex_code:
                             continue
 
-                        lat = ac.get("lat")
-                        lon = ac.get("lon")
+                        ac_lat = ac.get("lat")
+                        ac_lon = ac.get("lon")
                         alt_ft = ac.get("altitude")
                         speed = ac.get("speed")
                         track = ac.get("track")
@@ -252,26 +266,24 @@ async def get_live_traffic(
                         rssi = ac.get("rssi", -30.0)
                         callsign = ac.get("flight", "").strip() or None
 
-                        # Cálculos derivados face à antena recetora do DEE
                         dist_km = None
                         slant_km = None
                         azimuth = None
                         elevation = None
                         p_norm = None
 
-                        if lat is not None and lon is not None:
-                            dist_km = round(haversine_km(STATION_LAT, STATION_LON, lat, lon), 2)
+                        if ac_lat is not None and ac_lon is not None:
+                            dist_km = round(haversine_km(STATION_LAT, STATION_LON, ac_lat, ac_lon), 2)
                             alt_m = (alt_ft * 0.3048) if isinstance(alt_ft, (int, float)) else STATION_ALT_M
                             slant_km = round(slant_range_km(dist_km, alt_m, STATION_ALT_M), 2)
-                            azimuth = round(calculate_azimuth(STATION_LAT, STATION_LON, lat, lon), 1)
+                            azimuth = round(calculate_azimuth(STATION_LAT, STATION_LON, ac_lat, ac_lon), 1)
                             elevation = round(calculate_elevation(dist_km, alt_m, STATION_ALT_M), 1)
                             p_norm = round(calculate_p_norm(rssi, dist_km), 2)
 
-                            # Registo rápido no SQLite (WAL mode)
                             cursor.execute("""
                             INSERT INTO positions (hex, recorded_at, lat, lon, altitude_baro, speed, track, vertical_rate, squawk, rssi, distance_km, azimuth_deg, elevation_deg, p_norm)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """, (hex_code, now_utc, lat, lon, alt_ft if isinstance(alt_ft, int) else None, speed, track, vert_rate, squawk, rssi, slant_km, azimuth, elevation, p_norm))
+                            """, (hex_code, now_utc, ac_lat, ac_lon, alt_ft if isinstance(alt_ft, int) else None, speed, track, vert_rate, squawk, rssi, slant_km, azimuth, elevation, p_norm))
 
                         cursor.execute("""
                         INSERT INTO aircraft (hex, callsign, first_seen, last_seen)
@@ -284,8 +296,8 @@ async def get_live_traffic(
                         processed.append({
                             "hex": hex_code,
                             "callsign": callsign,
-                            "lat": lat,
-                            "lon": lon,
+                            "lat": ac_lat,
+                            "lon": ac_lon,
                             "altitude": alt_ft,
                             "speed": speed,
                             "track": track,
@@ -296,13 +308,13 @@ async def get_live_traffic(
                             "distance_nm": round(slant_km * 0.539957, 1) if slant_km else None,
                             "azimuth": azimuth,
                             "elevation": elevation,
-                            "p_norm": p_norm
+                            "p_norm": p_norm,
+                            "source": "rx_dee"
                         })
 
                     conn.commit()
                     conn.close()
 
-                    # Sincronização assíncrona opcional com o Supabase (Cloud)
                     if SUPABASE_URL and SUPABASE_KEY and processed:
                         asyncio.create_task(sync_to_supabase(processed, now_utc))
 
@@ -316,12 +328,130 @@ async def get_live_traffic(
                         }
                     }
                     cache_timestamp = now_ts
-        except Exception as e:
-            # Em caso de falha transitória na fonte, devolve a cache existente
+        except Exception:
             pass
 
-    # Filtragem no servidor
-    results = latest_telemetry_cache["aircraft"]
+    # 2. Fontes Regionais e Globais paralelas (adsb.fi + OpenSky)
+    async def fetch_adsbfi():
+        if scope_clean == "dee":
+            return []
+        key = f"{snap_lat}:{snap_lon}:{req_dist}"
+        cached = adsbfi_cache.get(key)
+        if cached and now_ts - cached["ts"] < 4.0:
+            return cached["aircraft"]
+        try:
+            async with httpx.AsyncClient(timeout=5.0, headers={"User-Agent": CONTACT_UA}) as client:
+                r = await client.get(f"https://opendata.adsb.fi/api/v2/lat/{snap_lat}/lon/{snap_lon}/dist/{req_dist}")
+                if r.status_code == 200:
+                    data = r.json().get("aircraft", [])
+                    adsbfi_cache[key] = {"ts": now_ts, "aircraft": data}
+                    return data
+        except Exception:
+            pass
+        return cached["aircraft"] if cached else []
+
+    async def fetch_opensky():
+        if scope_clean != "global":
+            return []
+        if opensky_cache["states"] and now_ts - opensky_cache["ts"] < 15.0:
+            return opensky_cache["states"]
+        try:
+            async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": CONTACT_UA}) as client:
+                r = await client.get("https://opensky-network.org/api/states/all")
+                if r.status_code == 200:
+                    states = r.json().get("states", []) or []
+                    opensky_cache["ts"] = now_ts
+                    opensky_cache["states"] = states
+                    return states
+        except Exception:
+            pass
+        return opensky_cache["states"]
+
+    adsbfi_list, opensky_states = await asyncio.gather(fetch_adsbfi(), fetch_opensky())
+
+    merged: Dict[str, Dict[str, Any]] = {}
+    active_sources: List[str] = []
+
+    if opensky_states:
+        active_sources.append("opensky")
+        for st in opensky_states:
+            hex_c = (st[0] or "").strip().lower()
+            s_lon, s_lat = st[5], st[6]
+            if not hex_c or not isinstance(s_lat, (int, float)) or not isinstance(s_lon, (int, float)):
+                continue
+            alt_m = st[7] if isinstance(st[7], (int, float)) else (st[13] if isinstance(st[13], (int, float)) else None)
+            vel = st[9]
+            vr = st[11]
+            merged[hex_c] = {
+                "hex": hex_c,
+                "callsign": str(st[1]).strip() or None if st[1] else None,
+                "lat": s_lat,
+                "lon": s_lon,
+                "altitude": round(alt_m * 3.28084) if alt_m is not None else None,
+                "speed": round(vel * 1.94384) if isinstance(vel, (int, float)) else None,
+                "track": round(st[10], 1) if isinstance(st[10], (int, float)) else None,
+                "vert_rate": round(vr * 196.85) if isinstance(vr, (int, float)) else None,
+                "squawk": st[14] or None,
+                "rssi": -30.0,
+                "distance_km": None,
+                "distance_nm": None,
+                "azimuth": None,
+                "elevation": None,
+                "p_norm": None,
+                "origin_country": st[2] or None,
+                "source": "opensky"
+            }
+
+    if adsbfi_list:
+        active_sources.append("adsb_fi")
+        for ac in adsbfi_list:
+            hex_c = (ac.get("hex") or "").strip().lower()
+            a_lat, a_lon = ac.get("lat"), ac.get("lon")
+            if not hex_c or not isinstance(a_lat, (int, float)) or not isinstance(a_lon, (int, float)):
+                continue
+            alt_b = ac.get("alt_baro")
+            alt_ft = alt_b if isinstance(alt_b, (int, float)) else (0 if alt_b == "ground" else None)
+            existing = merged.get(hex_c, {})
+            merged[hex_c] = {
+                **existing,
+                "hex": hex_c,
+                "callsign": (str(ac.get("flight")).strip() or None if ac.get("flight") else None) or existing.get("callsign"),
+                "lat": a_lat,
+                "lon": a_lon,
+                "altitude": alt_ft if alt_ft is not None else existing.get("altitude"),
+                "speed": round(ac["gs"]) if isinstance(ac.get("gs"), (int, float)) else existing.get("speed"),
+                "track": round(ac["track"], 1) if isinstance(ac.get("track"), (int, float)) else existing.get("track"),
+                "vert_rate": ac.get("baro_rate") if isinstance(ac.get("baro_rate"), (int, float)) else existing.get("vert_rate"),
+                "squawk": ac.get("squawk") or existing.get("squawk"),
+                "rssi": ac.get("rssi") if isinstance(ac.get("rssi"), (int, float)) else existing.get("rssi", -30.0),
+                "distance_km": existing.get("distance_km"),
+                "distance_nm": existing.get("distance_nm"),
+                "azimuth": existing.get("azimuth"),
+                "elevation": existing.get("elevation"),
+                "p_norm": existing.get("p_norm"),
+                "registration": ac.get("r") or existing.get("registration"),
+                "type_code": ac.get("t") or existing.get("type_code"),
+                "model": ac.get("desc") or existing.get("model"),
+                "operator": ac.get("ownOp") or existing.get("operator"),
+                "wind_dir": ac.get("wd"),
+                "wind_speed_kt": ac.get("ws"),
+                "oat_c": ac.get("oat"),
+                "mach": ac.get("mach"),
+                "source": "adsb_fi"
+            }
+
+    if latest_telemetry_cache["aircraft"]:
+        active_sources.append("rx_dee")
+        for ac in latest_telemetry_cache["aircraft"]:
+            hex_c = ac["hex"]
+            existing = merged.get(hex_c, {})
+            merged[hex_c] = {
+                **existing,
+                **{k: v for k, v in ac.items() if v is not None},
+                "source": "rx_dee"
+            }
+
+    results = list(merged.values())
     if min_alt is not None:
         results = [a for a in results if isinstance(a.get("altitude"), (int, float)) and a["altitude"] >= min_alt]
     if max_alt is not None:
@@ -329,105 +459,244 @@ async def get_live_traffic(
     if min_rssi is not None:
         results = [a for a in results if a.get("rssi") is not None and a["rssi"] >= min_rssi]
     if operator is not None:
-        results = [a for a in results if a.get("callsign") and operator.upper() in a["callsign"].upper()]
+        op_u = operator.upper()
+        results = [a for a in results if (a.get("callsign") and op_u in a["callsign"].upper()) or (a.get("operator") and op_u in a["operator"].upper())]
 
     return {
         "now": latest_telemetry_cache.get("now", int(datetime.now().timestamp())),
         "total": len(results),
+        "scope": scope_clean,
+        "sources": active_sources,
         "aircraft": results,
         "station": latest_telemetry_cache.get("station")
     }
 
 @app.get("/api/aircraft/{hex_code}")
-async def get_aircraft_details(hex_code: str):
+async def get_aircraft_details(hex_code: str, callsign: Optional[str] = None):
     """
     Enriquecimento multi-API com cache-aside:
-    Resolve modelo, fabricante e rota em adsbdb.com e fotografia em Planespotters.net.
+    Resolve modelo específico, matrícula e rota em adsbdb.com/hexdb.io,
+    fotografia real em Planespotters.net (com User-Agent válido) e trajeto histórico.
     """
     hex_clean = hex_code.strip().lower()
+    cs_clean = (callsign or "").strip().upper()
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
-    # 1. Verifica cache local
     cursor.execute("SELECT registration, manufacturer, model, type_code, operator, callsign FROM aircraft WHERE hex = ?", (hex_clean,))
     ac_row = cursor.fetchone()
     cursor.execute("SELECT image_url, photographer FROM aircraft_media WHERE hex = ?", (hex_clean,))
     media_row = cursor.fetchone()
 
-    cached_meta = {}
-    photo_info = None
-    if media_row:
-        photo_info = {"image_url": media_row[0], "photographer": media_row[1]}
+    if not cs_clean and ac_row and ac_row[5]:
+        cs_clean = str(ac_row[5]).strip().upper()
 
-    # 2. Se faltar modelo ou fabricante, consulta adsbdb.com
-    if not ac_row or not ac_row[1]:
-        try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+    cached_meta: Dict[str, Any] = {}
+    if ac_row and ac_row[1]:
+        cached_meta = {
+            "registration": ac_row[0],
+            "manufacturer": ac_row[1],
+            "model": ac_row[2],
+            "type_code": ac_row[3],
+            "operator": ac_row[4]
+        }
+
+    photo_info = {"image_url": media_row[0], "photographer": media_row[1], "source": "cache"} if media_row else None
+    route_info = None
+    adsb_photo_fallback = None
+
+    async with httpx.AsyncClient(timeout=4.0, headers={"User-Agent": CONTACT_UA, "Accept": "application/json"}) as client:
+        # 1. Metadados do avião
+        if not cached_meta.get("model"):
+            try:
                 res = await client.get(f"https://api.adsbdb.com/v0/aircraft/{hex_clean}")
                 if res.status_code == 200:
                     data = res.json().get("response", {}).get("aircraft", {})
                     if data:
-                        reg = data.get("registration")
-                        manuf = data.get("manufacturer")
-                        model = data.get("type")
-                        tcode = data.get("icao_type")
-                        op = data.get("registered_owner")
-
-                        cursor.execute("""
-                        UPDATE aircraft SET registration = ?, manufacturer = ?, model = ?, type_code = ?, operator = ?
-                        WHERE hex = ?
-                        """, (reg, manuf, model, tcode, op, hex_clean))
-                        conn.commit()
                         cached_meta = {
-                            "registration": reg,
-                            "manufacturer": manuf,
-                            "model": model,
-                            "type_code": tcode,
-                            "operator": op
+                            "registration": data.get("registration"),
+                            "manufacturer": data.get("manufacturer"),
+                            "model": data.get("type"),
+                            "type_code": data.get("icao_type"),
+                            "operator": data.get("registered_owner"),
+                            "country": data.get("registered_owner_country_name")
                         }
-        except Exception:
-            pass
+                        adsb_photo_fallback = data.get("url_photo") or data.get("url_photo_thumbnail")
+                        cursor.execute("""
+                        INSERT INTO aircraft (hex, registration, manufacturer, model, type_code, operator, first_seen, last_seen)
+                        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        ON CONFLICT(hex) DO UPDATE SET
+                            registration = COALESCE(EXCLUDED.registration, aircraft.registration),
+                            manufacturer = COALESCE(EXCLUDED.manufacturer, aircraft.manufacturer),
+                            model = COALESCE(EXCLUDED.model, aircraft.model),
+                            type_code = COALESCE(EXCLUDED.type_code, aircraft.type_code),
+                            operator = COALESCE(EXCLUDED.operator, aircraft.operator)
+                        """, (hex_clean, cached_meta["registration"], cached_meta["manufacturer"], cached_meta["model"], cached_meta["type_code"], cached_meta["operator"]))
+                        conn.commit()
+            except Exception:
+                pass
 
-    # 3. Se faltar fotografia, consulta Planespotters.net
-    if not photo_info:
-        try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+        # 2. Fotografia real correta (Planespotters.net com User-Agent válido)
+        if not photo_info:
+            try:
                 res = await client.get(f"https://api.planespotters.net/pub/photos/hex/{hex_clean}")
                 if res.status_code == 200:
                     photos = res.json().get("photos", [])
                     if photos:
                         first_photo = photos[0]
-                        img_url = first_photo.get("thumbnail_large", {}).get("src")
+                        img_url = first_photo.get("thumbnail_large", {}).get("src") or first_photo.get("thumbnail", {}).get("src")
                         photographer = first_photo.get("photographer", "Planespotters.net")
+                        if img_url:
+                            cursor.execute("""
+                            INSERT OR REPLACE INTO aircraft_media (hex, image_url, photographer)
+                            VALUES (?, ?, ?)
+                            """, (hex_clean, img_url, photographer))
+                            conn.commit()
+                            photo_info = {"image_url": img_url, "photographer": photographer, "source": "Planespotters.net"}
+            except Exception:
+                pass
+            if not photo_info and adsb_photo_fallback:
+                photo_info = {"image_url": adsb_photo_fallback, "photographer": "Airport-Data.com", "source": "adsbdb"}
 
-                        cursor.execute("""
-                        INSERT OR REPLACE INTO aircraft_media (hex, image_url, photographer)
-                        VALUES (?, ?, ?)
-                        """, (hex_clean, img_url, photographer))
-                        conn.commit()
-                        photo_info = {"image_url": img_url, "photographer": photographer}
-        except Exception:
-            pass
+        # 3. Rota Origem -> Destino (adsbdb callsign)
+        if cs_clean:
+            try:
+                r_res = await client.get(f"https://api.adsbdb.com/v0/callsign/{cs_clean}")
+                if r_res.status_code == 200:
+                    fr = r_res.json().get("response", {}).get("flightroute", {})
+                    if fr and (fr.get("origin") or fr.get("destination")):
+                        orig = fr.get("origin")
+                        dest = fr.get("destination")
+                        route_info = {
+                            "callsign": fr.get("callsign") or cs_clean,
+                            "callsign_iata": fr.get("callsign_iata"),
+                            "airline_name": (fr.get("airline") or {}).get("name"),
+                            "origin": {
+                                "iata": orig.get("iata_code"),
+                                "icao": orig.get("icao_code"),
+                                "name": orig.get("name"),
+                                "municipality": orig.get("municipality"),
+                                "country": orig.get("country_name"),
+                                "lat": orig.get("latitude"),
+                                "lon": orig.get("longitude")
+                            } if orig else None,
+                            "destination": {
+                                "iata": dest.get("iata_code"),
+                                "icao": dest.get("icao_code"),
+                                "name": dest.get("name"),
+                                "municipality": dest.get("municipality"),
+                                "country": dest.get("country_name"),
+                                "lat": dest.get("latitude"),
+                                "lon": dest.get("longitude")
+                            } if dest else None
+                        }
+                        if not cached_meta.get("operator") and route_info.get("airline_name"):
+                            cached_meta["operator"] = route_info["airline_name"]
+            except Exception:
+                pass
 
-    # 4. Histórico recente de posições para desenhar o rasto
+    # 4. Histórico de posições (SQLite local ou OpenSky fallback)
     cursor.execute("""
     SELECT lat, lon, altitude_baro, recorded_at
     FROM positions
     WHERE hex = ? AND lat IS NOT NULL AND lon IS NOT NULL
-    ORDER BY recorded_at DESC LIMIT 30
+    ORDER BY recorded_at ASC LIMIT 80
     """, (hex_clean,))
     trail = [{"lat": r[0], "lon": r[1], "alt": r[2], "time": r[3]} for r in cursor.fetchall()]
-
     conn.close()
+
+    if len(trail) < 2:
+        try:
+            async with httpx.AsyncClient(timeout=4.0, headers={"User-Agent": CONTACT_UA}) as client:
+                tr_res = await client.get(f"https://opensky-network.org/api/tracks/all?icao24={hex_clean}&time=0")
+                if tr_res.status_code == 200:
+                    path = tr_res.json().get("path", [])
+                    trail = [
+                        {
+                            "time": datetime.fromtimestamp(pt[0], tz=timezone.utc).isoformat(),
+                            "lat": pt[1],
+                            "lon": pt[2],
+                            "alt": round(pt[3] * 3.28084) if isinstance(pt[3], (int, float)) else None
+                        }
+                        for pt in path if isinstance(pt[1], (int, float)) and isinstance(pt[2], (int, float))
+                    ]
+        except Exception:
+            pass
 
     return {
         "hex": hex_clean,
-        "metadata": cached_meta or (
-            {"registration": ac_row[0], "manufacturer": ac_row[1], "model": ac_row[2], "type_code": ac_row[3], "operator": ac_row[4]} if ac_row else {}
-        ),
+        "metadata": cached_meta,
         "photo": photo_info,
+        "route": route_info,
         "trail": trail
     }
+
+
+@app.get("/api/weather-grid")
+async def get_weather_grid(
+    south: float = 36.5,
+    north: float = 44.5,
+    west: float = -13.5,
+    east: float = -3.5
+):
+    """Grelha meteorológica mundial em tempo real (Vento, Temperatura, Humidade) via Open-Meteo."""
+    global weather_cache
+    now_ts = asyncio.get_event_loop().time()
+    r_half = lambda v: round(v * 2) / 2
+    s = r_half(max(-82.0, min(82.0, south)))
+    n = max(s + 0.5, r_half(min(84.0, north)))
+    w = r_half(max(-180.0, min(179.0, west)))
+    e = max(w + 0.5, r_half(min(180.0, east)))
+
+    key = f"{s}:{n}:{w}:{e}"
+    if key in weather_cache and now_ts - weather_cache[key]["ts"] < 300.0:
+        return weather_cache[key]["data"]
+
+    rows, cols = 7, 7
+    lats, lons = [], []
+    for r in range(rows):
+        lat_val = s + ((n - s) * r) / (rows - 1)
+        for c in range(cols):
+            lon_val = w + ((e - w) * c) / (cols - 1)
+            lats.append(round(lat_val, 3))
+            lons.append(round(lon_val, 3))
+
+    om_url = (
+        f"https://api.open-meteo.com/v1/forecast?"
+        f"latitude={','.join(map(str, lats))}&longitude={','.join(map(str, lons))}"
+        f"&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh"
+    )
+    async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": CONTACT_UA}) as client:
+        res = await client.get(om_url)
+        if res.status_code != 200:
+            raise HTTPException(status_code=502, detail="Falha ao obter dados meteorológicos do Open-Meteo")
+        raw = res.json()
+        arr = raw if isinstance(raw, list) else [raw]
+
+    points = []
+    for idx, item in enumerate(arr):
+        curr = item.get("current", {})
+        points.append({
+            "lat": lats[idx],
+            "lon": lons[idx],
+            "temp_c": curr.get("temperature_2m", 0),
+            "humidity_pct": curr.get("relative_humidity_2m", 0),
+            "wind_speed_kmh": curr.get("wind_speed_10m", 0),
+            "wind_dir_deg": curr.get("wind_direction_10m", 0)
+        })
+
+    payload = {
+        "rows": rows,
+        "cols": cols,
+        "south": s,
+        "north": n,
+        "west": w,
+        "east": e,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "points": points
+    }
+    weather_cache[key] = {"ts": now_ts, "data": payload}
+    return payload
 
 # Rota para ficheiro estático principal
 @app.get("/")

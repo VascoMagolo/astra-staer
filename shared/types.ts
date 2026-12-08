@@ -3,6 +3,9 @@
  * Modelos e Interfaces Partilhadas em TypeScript (.ts)
  */
 
+export type TrafficScope = 'global' | 'region' | 'dee';
+export type WeatherLayerMode = 'none' | 'wind' | 'temperature' | 'humidity';
+
 export interface ReceiverStation {
   id: string;
   name: string;
@@ -36,13 +39,32 @@ export interface AircraftPosition {
 }
 
 export interface AircraftMetadata {
-  registration?: string;
-  manufacturer?: string;
-  model?: string;
-  type_code?: string;
-  operator?: string;
-  operator_icao?: string;
-  callsign?: string;
+  registration?: string | null;
+  manufacturer?: string | null;
+  model?: string | null;
+  type_code?: string | null;
+  operator?: string | null;
+  operator_icao?: string | null;
+  callsign?: string | null;
+  country?: string | null;
+}
+
+export interface AirportWaypoint {
+  iata?: string | null;
+  icao?: string | null;
+  name?: string | null;
+  municipality?: string | null;
+  country?: string | null;
+  lat: number;
+  lon: number;
+}
+
+export interface FlightRouteInfo {
+  callsign?: string | null;
+  callsign_iata?: string | null;
+  airline_name?: string | null;
+  origin?: AirportWaypoint | null;
+  destination?: AirportWaypoint | null;
 }
 
 export interface AircraftPhoto {
@@ -50,6 +72,7 @@ export interface AircraftPhoto {
   thumbnail_url?: string;
   photographer: string;
   source?: string;
+  link?: string;
 }
 
 export interface AircraftTrailPoint {
@@ -63,18 +86,8 @@ export interface AircraftEnrichedDetails {
   hex: string;
   metadata: AircraftMetadata;
   photo: AircraftPhoto | null;
+  route?: FlightRouteInfo | null;
   trail: AircraftTrailPoint[];
-}
-
-export interface LiveTrafficResponse {
-  now: number;
-  total: number;
-  aircraft: AircraftTelemetry[];
-  station?: {
-    lat: number;
-    lon: number;
-    name: string;
-  };
 }
 
 export interface AircraftTelemetry {
@@ -93,14 +106,61 @@ export interface AircraftTelemetry {
   azimuth: number | null;
   elevation: number | null;
   p_norm: number | null;
+  registration?: string | null;
+  type_code?: string | null;
+  model?: string | null;
+  operator?: string | null;
+  origin_country?: string | null;
+  source?: 'rx_dee' | 'adsb_fi' | 'opensky' | string;
+  wind_dir?: number | null;
+  wind_speed_kt?: number | null;
+  oat_c?: number | null;
+  mach?: number | null;
+}
+
+export interface LiveTrafficResponse {
+  now: number;
+  total: number;
+  scope?: TrafficScope;
+  sources?: string[];
+  aircraft: AircraftTelemetry[];
+  station?: {
+    lat: number;
+    lon: number;
+    name: string;
+  };
 }
 
 export interface FilterParams {
+  scope?: TrafficScope;
+  lat?: number;
+  lon?: number;
+  dist?: number;
   min_alt?: number;
   max_alt?: number;
   operator?: string;
   min_rssi?: number;
   search_query?: string;
+}
+
+export interface WeatherGridPoint {
+  lat: number;
+  lon: number;
+  temp_c: number;
+  humidity_pct: number;
+  wind_speed_kmh: number;
+  wind_dir_deg: number;
+}
+
+export interface WeatherGridResponse {
+  rows: number;
+  cols: number;
+  south: number;
+  north: number;
+  west: number;
+  east: number;
+  fetched_at: string;
+  points: WeatherGridPoint[];
 }
 
 export interface WeatherReport {
