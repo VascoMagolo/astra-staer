@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, Crosshair, Route as RouteIcon, Navigation, CloudSun, Radio } from 'lucide-react';
+import { X, Crosshair, Route as RouteIcon, Navigation, CloudSun, Radio, Download } from 'lucide-react';
 import { AircraftTelemetry, AircraftEnrichedDetails, WeatherReport } from '../../../shared/types';
 import { staerApi } from '../../../shared/api';
 import { haversineDistanceKm, kmToNauticalMiles, calculateAzimuthDeg } from '../../../shared/radioMath';
@@ -55,6 +55,7 @@ export default function FlightDrawer({
       });
       setMetarMap(map);
     });
+
     return () => {
       cancelled = true;
     };
@@ -106,6 +107,48 @@ export default function FlightDrawer({
       })
       .join(' ');
   }
+
+  const exportTrail = (fmt: 'kml' | 'geojson') => {
+    const pts = trailPts.length
+      ? trailPts
+      : aircraft && typeof aircraft.lat === 'number' && typeof aircraft.lon === 'number'
+      ? [{ lat: aircraft.lat, lon: aircraft.lon, alt: aircraft.altitude ?? 0, ts: Math.floor(Date.now() / 1000) }]
+      : [];
+    if (!pts.length) return;
+    const cs = aircraft?.callsign || hex.toUpperCase();
+    let content = '';
+    let mime = 'application/json';
+    if (fmt === 'geojson') {
+      content = JSON.stringify(
+        {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: { hex, callsign: cs, model: specificAircraft, registration },
+              geometry: {
+                type: 'LineString',
+                coordinates: pts.map((p) => [p.lon, p.lat, Math.round((p.alt ?? 0) * 0.3048)])
+              }
+            }
+          ]
+        },
+        null,
+        2
+      );
+    } else {
+      mime = 'application/vnd.google-earth.kml+xml';
+      const coords = pts.map((p) => `${p.lon},${p.lat},${Math.round((p.alt ?? 0) * 0.3048)}`).join(' ');
+      content = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>${cs}</name><LineString><altitudeMode>absolute</altitudeMode><coordinates>${coords}</coordinates></LineString></Placemark></Document></kml>`;
+    }
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `staer_${cs}_${hex}.${fmt}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <aside
@@ -487,8 +530,8 @@ export default function FlightDrawer({
           )}
         </div>
 
-        {/* PERFIL DE ALTITUDE (SPARKLINE SVG) */}
-        {sparklinePath && (
+        {/* PERFIL DE ALTITUDE (SPARKLINE SVG) + EXPORTAÇÃO DE TRAJETO */}
+        {(sparklinePath || (aircraft && typeof aircraft.lat === 'number')) && (
           <div
             style={{
               backgroundColor: theme.bgElevated,
@@ -497,12 +540,58 @@ export default function FlightDrawer({
               padding: '10px 12px'
             }}
           >
-            <div style={{ fontSize: '0.7rem', fontWeight: 600, color: theme.textSecondary, marginBottom: 4 }}>
-              Perfil de Altitude Recente ({trailPts.length} pontos)
+            {sparklinePath && (
+              <>
+                <div style={{ fontSize: '0.7rem', fontWeight: 600, color: theme.textSecondary, marginBottom: 4 }}>
+                  Perfil de Altitude Recente ({trailPts.length} pontos)
+                </div>
+                <svg viewBox="0 0 290 42" style={{ width: '100%', height: 42, display: 'block', marginBottom: 8 }}>
+                  <path d={sparklinePath} fill="none" stroke={theme.success} strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              </>
+            )}
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                onClick={() => exportTrail('geojson')}
+                style={{
+                  flex: 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  padding: '5px 8px',
+                  borderRadius: 6,
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.bgSurface,
+                  color: theme.textPrimary,
+                  fontSize: '0.7rem',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                <Download size={12} /> GeoJSON
+              </button>
+              <button
+                onClick={() => exportTrail('kml')}
+                style={{
+                  flex: 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  padding: '5px 8px',
+                  borderRadius: 6,
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.bgSurface,
+                  color: theme.textPrimary,
+                  fontSize: '0.7rem',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                <Download size={12} /> KML (Earth)
+              </button>
             </div>
-            <svg viewBox="0 0 290 42" style={{ width: '100%', height: 42, display: 'block' }}>
-              <path d={sparklinePath} fill="none" stroke={theme.success} strokeWidth="2" strokeLinecap="round" />
-            </svg>
           </div>
         )}
 

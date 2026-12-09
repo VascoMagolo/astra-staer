@@ -9,9 +9,16 @@ interface Props {
   historySamples?: AircraftTelemetry[];
   theme: ThemeTokens;
   onSelectFlight?: (ac: AircraftTelemetry) => void;
+  onClearHistory?: () => void;
 }
 
-export default function RfAnalyticsView({ aircraft, historySamples = [], theme, onSelectFlight }: Props): JSX.Element {
+export default function RfAnalyticsView({
+  aircraft,
+  historySamples = [],
+  theme,
+  onSelectFlight,
+  onClearHistory
+}: Props): JSX.Element {
   // Aeronaves instantâneas captadas diretamente pela antena do DEE / ISEP (com RSSI e Azimute reais)
   const deeSamples = useMemo(
     () =>
@@ -30,7 +37,7 @@ export default function RfAnalyticsView({ aircraft, historySamples = [], theme, 
     [historySamples, deeSamples]
   );
 
-  // 24 setores de 15° para Diagrama Polar (Instantâneo + Envolvente Acumulada)
+  // 24 setores de 15° para Diagrama Polar (Instantâneo + Envolvente Acumulada 24h)
   const sectors = useMemo(() => {
     const bins = Array.from({ length: 24 }, (_, idx) => ({
       deg: idx * 15,
@@ -39,7 +46,8 @@ export default function RfAnalyticsView({ aircraft, historySamples = [], theme, 
       count: 0,
       histCount: 0,
       avgPNorm: 0,
-      histAvgPNorm: 0
+      histAvgPNorm: 0,
+      minElevDeg: 90
     }));
 
     deeSamples.forEach((a) => {
@@ -55,6 +63,9 @@ export default function RfAnalyticsView({ aircraft, historySamples = [], theme, 
       bins[idx].histCount += 1;
       if (a.distance_km > bins[idx].histMaxDistKm) bins[idx].histMaxDistKm = a.distance_km;
       if (typeof a.p_norm === 'number') bins[idx].histAvgPNorm += a.p_norm;
+      if (typeof a.elevation === 'number' && a.elevation < bins[idx].minElevDeg) {
+        bins[idx].minElevDeg = a.elevation;
+      }
     });
 
     bins.forEach((b) => {
@@ -164,9 +175,27 @@ export default function RfAnalyticsView({ aircraft, historySamples = [], theme, 
               Avaliação em tempo real de alcance máximo por azimute, sombra de edifícios e perda em espaço livre (FSPL).
             </p>
           </div>
-          <button
-            onClick={exportCsv}
-            disabled={!deeSamples.length}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onClearHistory && combinedHistory.length > deeSamples.length && (
+              <button
+                onClick={onClearHistory}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.bgElevated,
+                  color: theme.textSecondary,
+                  fontWeight: 600,
+                  fontSize: '0.78rem',
+                  cursor: 'pointer'
+                }}
+              >
+                Limpar 24h ({combinedHistory.length})
+              </button>
+            )}
+            <button
+              onClick={exportCsv}
+              disabled={!deeSamples.length}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -184,6 +213,7 @@ export default function RfAnalyticsView({ aircraft, historySamples = [], theme, 
           >
             <Download size={15} /> Exportar CSV para Relatório ({deeSamples.length})
           </button>
+          </div>
         </div>
 
         {/* KPI CARDS */}
@@ -342,12 +372,15 @@ export default function RfAnalyticsView({ aircraft, historySamples = [], theme, 
                         </span>
                         {hasShadow && (
                           <span style={{ fontSize: '0.62rem', fontWeight: 700, color: theme.warning }}>
-                            Sombra
+                            ΔL {Math.round((avgPNorm! - effPNorm) * 10) / 10} dB
                           </span>
                         )}
                       </div>
                       <div style={{ color: theme.textPrimary, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                         Máx: <strong>{effMax.toFixed(0)} km</strong>
+                        {s.minElevDeg < 90 && (
+                          <span style={{ color: theme.textMuted, fontSize: '0.68rem' }}> · Elev mín {s.minElevDeg.toFixed(1)}°</span>
+                        )}
                       </div>
                       <div
                         style={{

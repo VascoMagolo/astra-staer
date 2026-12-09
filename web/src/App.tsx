@@ -15,7 +15,10 @@ import {
   Play,
   Pause,
   Plane,
-  Radar
+  Radar,
+  Ruler,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import {
   AircraftTelemetry,
@@ -55,6 +58,43 @@ const SCOPE_OPTIONS: Array<{ id: TrafficScope; label: string }> = [
 ];
 
 const EMERGENCY_SQUAWKS = new Set(['7700', '7600', '7500']);
+const RF_STORAGE_KEY = 'staer_rf_history_v1';
+
+function loadStoredRfSamples(): AircraftTelemetry[] {
+  try {
+    const raw = localStorage.getItem(RF_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    return parsed
+      .filter((item: any) => item && item.ac && typeof item.ts === 'number' && item.ts >= cutoff)
+      .map((item: any) => item.ac);
+  } catch {
+    return [];
+  }
+}
+
+function playSoftAlertChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [784, 1046].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.06, now + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.14);
+      osc.stop(now + idx * 0.14 + 0.18);
+    });
+  } catch {}
+}
 const WIDEBODY_TYPES = new Set([
   'B77W', 'B772', 'B77L', 'B788', 'B789', 'B78X',
   'A359', 'A35K', 'A332', 'A333', 'A339', 'A388',
@@ -100,6 +140,8 @@ export default function App(): JSX.Element {
   const [altitudeFilter, setAltitudeFilter] = useState<'all' | 'low' | 'high'>('all');
   const [trafficFilter, setTrafficFilter] = useState<TrafficCategoryFilter>('all');
   const [compareDee, setCompareDee] = useState<boolean>(false);
+  const [rulerMode, setRulerMode] = useState<boolean>(false);
+  const [soundAlerts, setSoundAlerts] = useState<boolean>(false);
   const [selectedAirport, setSelectedAirport] = useState<{
     code: string;
     icao?: string;
@@ -111,7 +153,7 @@ export default function App(): JSX.Element {
     metar: WeatherReport | null;
     loading: boolean;
   } | null>(null);
-  const [rfHistorySamples, setRfHistorySamples] = useState<AircraftTelemetry[]>([]);
+  const [rfHistorySamples, setRfHistorySamples] = useState<AircraftTelemetry[]>(() => loadStoredRfSamples());
   const [isLive, setIsLive] = useState<boolean>(true);
 
   // Estado de Replay Histórico / Offline (UC09 / UC10)
@@ -140,7 +182,19 @@ export default function App(): JSX.Element {
   const metaCacheRef = useRef<Record<string, AircraftMetadata>>({});
   const reqSeqRef = useRef<number>(0);
   const aircraftGeoCacheRef = useRef<Map<string, { ac: AircraftTelemetry; ts: number }>>(new Map());
-  const rfSampleCacheRef = useRef<Map<string, AircraftTelemetry>>(new Map());
+  const rfSampleCacheRef = useRef<Map<string, { ac: AircraftTelemetry; ts: number }>>(new Map());
+  const alertedHexesRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const initial = loadStoredRfSamples();
+    const now = Date.now();
+    for (const ac of initial) {
+      if (ac.hex && typeof ac.azimuth === 'number') {
+        const bin = Math.floor(((ac.azimuth % 360) + 360) % 360 / 15) % 24;
+        rfSampleCacheRef.current.set(`${ac.hex}:${bin}`, { ac, ts: now });
+      }
+    }
+  }, []);
 
   const hydrateAircraftList = useCallback((list: AircraftTelemetry[]) => {
     return list.map((ac) => {
@@ -225,25 +279,34 @@ export default function App(): JSX.Element {
         const list = Array.isArray(res?.aircraft) ? res.aircraft : [];
         const merged = mergeIntoGeoCache(list, targetScope);
         setAircraft(merged);
-        // Acumula amostras rx_dee (por hex + setor azimutal) para diagrama polar histórico da sessão
+        // Acumula amostras rx_dee (por hex + setor azimutal) para diagrama polar histórico 24h em localStorage
         let rfUpdated = false;
+        const nowTs = Date.now();
+        const cutoffTs = nowTs - 24 * 3600 * 1000;
         for (const ac of merged) {
           if (ac.source === 'rx_dee' && typeof ac.azimuth === 'number' && typeof ac.distance_km === 'number') {
             const bin = Math.floor(((ac.azimuth % 360) + 360) % 360 / 15) % 24;
             const key = `${ac.hex}:${bin}`;
             const prev = rfSampleCacheRef.current.get(key);
-            if (!prev || ac.distance_km > (prev.distance_km || 0)) {
-              rfSampleCacheRef.current.set(key, ac);
+            if (!prev || prev.ts < cutoffTs || ac.distance_km > (prev.ac.distance_km || 0)) {
+              rfSampleCacheRef.current.set(key, { ac, ts: nowTs });
               rfUpdated = true;
             }
           }
         }
         if (rfUpdated) {
+          for (const [k, v] of rfSampleCacheRef.current.entries()) {
+            if (v.ts < cutoffTs) rfSampleCacheRef.current.delete(k);
+          }
           if (rfSampleCacheRef.current.size > 1200) {
             const keys = Array.from(rfSampleCacheRef.current.keys()).slice(0, 300);
             keys.forEach((k) => rfSampleCacheRef.current.delete(k));
           }
-          setRfHistorySamples(Array.from(rfSampleCacheRef.current.values()));
+          const entries = Array.from(rfSampleCacheRef.current.values());
+          setRfHistorySamples(entries.map((e) => e.ac));
+          try {
+            localStorage.setItem(RF_STORAGE_KEY, JSON.stringify(entries));
+          } catch {}
         }
         setTotalGlobal(
           typeof res?.total_global === 'number'
@@ -457,6 +520,29 @@ export default function App(): JSX.Element {
     }
     return hits.sort((a, b) => a.distKm - b.distKm);
   }, [activeSourceList]);
+
+  // Alertas sonoros opt-in quando surge SQK de emergência ou passagem a < 5 km do ISEP
+  useEffect(() => {
+    if (!soundAlerts) return;
+    let shouldChime = false;
+    for (const em of emergencyAircraft) {
+      const k = `sqk:${em.hex}:${em.squawk}`;
+      if (!alertedHexesRef.current.has(k)) {
+        alertedHexesRef.current.add(k);
+        shouldChime = true;
+      }
+    }
+    for (const ov of isepOverheadAircraft) {
+      if (ov.distKm <= 5) {
+        const k = `isep:${ov.ac.hex}`;
+        if (!alertedHexesRef.current.has(k)) {
+          alertedHexesRef.current.add(k);
+          shouldChime = true;
+        }
+      }
+    }
+    if (shouldChime) playSoftAlertChime();
+  }, [soundAlerts, emergencyAircraft, isepOverheadAircraft]);
 
   // Métricas de comparação Antena DEE vs Rede dentro de 200 km do Porto
   const deeComparison = useMemo(() => {
@@ -1080,6 +1166,44 @@ export default function App(): JSX.Element {
                     <Radar size={13} /> Comparar DEE
                   </button>
                   <button
+                    onClick={() => setRulerMode((r) => !r)}
+                    title="Régua geodésica (2 cliques no mapa)"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      border: `1px solid ${rulerMode ? '#06b6d4' : theme.border}`,
+                      backgroundColor: rulerMode ? 'rgba(6,182,212,0.14)' : theme.bgElevated,
+                      color: rulerMode ? '#06b6d4' : theme.textPrimary,
+                      borderRadius: 8,
+                      padding: '4px 8px',
+                      fontSize: '0.73rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    <Ruler size={13} /> Régua
+                  </button>
+                  <button
+                    onClick={() => setSoundAlerts((s) => !s)}
+                    aria-label="Alternar alertas sonoros"
+                    title={soundAlerts ? 'Alertas sonoros ativos (SQK / < 5 km ISEP)' : 'Ativar alertas sonoros (SQK / < 5 km ISEP)'}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      border: `1px solid ${soundAlerts ? theme.accent : theme.border}`,
+                      backgroundColor: soundAlerts ? theme.accentSoft : theme.bgElevated,
+                      color: soundAlerts ? theme.accent : theme.textSecondary,
+                      borderRadius: 8,
+                      padding: '4px 7px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {soundAlerts ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                  </button>
+                  <button
                     onClick={handleToggleUserGps}
                     style={{
                       display: 'inline-flex',
@@ -1155,6 +1279,7 @@ export default function App(): JSX.Element {
                   fitBoundsCommand={fitBoundsCommand}
                   enableDeadReckoning={!replayFrames || replayPlaying}
                   compareDee={compareDee}
+                  rulerMode={rulerMode}
                   onSelectAircraft={(hex) => setSelectedHex(hex)}
                   onSelectAirport={handleSelectAirport}
                   onViewportChange={handleViewportChange}
@@ -1255,6 +1380,57 @@ export default function App(): JSX.Element {
                         <span style={{ color: theme.textMuted }}>METAR indisponível para este aeródromo</span>
                       )}
                     </div>
+                    {(() => {
+                      const nearby = activeSourceList
+                        .filter((a) => typeof a.lat === 'number' && typeof a.lon === 'number')
+                        .map((a) => ({
+                          ac: a,
+                          distKm: haversineDistanceKm(selectedAirport.lat, selectedAirport.lon, a.lat!, a.lon!)
+                        }))
+                        .filter((x) => x.distKm <= 45)
+                        .sort((a, b) => a.distKm - b.distKm)
+                        .slice(0, 5);
+                      if (!nearby.length) return null;
+                      return (
+                        <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${theme.border}` }}>
+                          <div style={{ fontSize: '0.68rem', fontWeight: 600, color: theme.textMuted, marginBottom: 4 }}>
+                            Tráfego próximo (&lt; 45 km · {nearby.length})
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {nearby.map(({ ac, distKm }) => (
+                              <button
+                                key={ac.hex}
+                                onClick={() => {
+                                  setSelectedHex(ac.hex);
+                                  setFlyToCommand({ lat: ac.lat!, lon: ac.lon!, zoom: 9, ts: Date.now() });
+                                }}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  padding: '4px 6px',
+                                  borderRadius: 6,
+                                  border: `1px solid ${theme.border}`,
+                                  backgroundColor: theme.bgElevated,
+                                  color: theme.textPrimary,
+                                  fontSize: '0.7rem',
+                                  cursor: 'pointer',
+                                  textAlign: 'left'
+                                }}
+                              >
+                                <span>
+                                  <strong>{ac.callsign || ac.hex.toUpperCase()}</strong>{' '}
+                                  <span style={{ color: theme.textMuted }}>{ac.type_code || ''}</span>
+                                </span>
+                                <span style={{ color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                                  {typeof ac.altitude === 'number' ? `${ac.altitude.toLocaleString()} ft` : 'Solo'} · {distKm.toFixed(0)} km
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -1489,6 +1665,13 @@ export default function App(): JSX.Element {
                 if (typeof ac.lat === 'number' && typeof ac.lon === 'number') {
                   setFlyToCommand({ lat: ac.lat, lon: ac.lon, zoom: 9, ts: Date.now() });
                 }
+              }}
+              onClearHistory={() => {
+                rfSampleCacheRef.current.clear();
+                setRfHistorySamples([]);
+                try {
+                  localStorage.removeItem(RF_STORAGE_KEY);
+                } catch {}
               }}
             />
           )}

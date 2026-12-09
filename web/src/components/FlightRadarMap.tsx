@@ -7,7 +7,7 @@ import {
   WeatherGridResponse,
   WeatherLayerMode
 } from '../../../shared/types';
-import { STATION_COORDINATES, buildGreatCircleArc, haversineDistanceKm } from '../../../shared/radioMath';
+import { STATION_COORDINATES, buildGreatCircleArc, haversineDistanceKm, calculateAzimuthDeg } from '../../../shared/radioMath';
 import { WeatherCanvasController } from './WeatherOverlay';
 import { UiTheme } from '../theme';
 
@@ -35,6 +35,7 @@ interface Props {
   fitBoundsCommand: { bounds: [[number, number], [number, number]]; ts: number } | null;
   enableDeadReckoning?: boolean;
   compareDee?: boolean;
+  rulerMode?: boolean;
   onSelectAircraft: (hex: string) => void;
   onSelectAirport?: (airport: {
     code: string;
@@ -75,6 +76,7 @@ export default function FlightRadarMap({
   fitBoundsCommand,
   enableDeadReckoning = true,
   compareDee = false,
+  rulerMode = false,
   onSelectAircraft,
   onSelectAirport,
   onViewportChange,
@@ -95,6 +97,8 @@ export default function FlightRadarMap({
     [hex: string]: { lat: number; lon: number; speedKt: number; trackDeg: number; ts: number };
   }>({});
   const deeRangeCircleRef = useRef<L.Circle | null>(null);
+  const rulerLayerRef = useRef<L.LayerGroup | null>(null);
+  const rulerPtsRef = useRef<[number, number][]>([]);
   const isAnimatingZoomRef = useRef(false);
   const selectedHexRef = useRef(selectedHex);
   selectedHexRef.current = selectedHex;
@@ -178,6 +182,7 @@ export default function FlightRadarMap({
     });
 
     routeLayerRef.current = L.layerGroup().addTo(map);
+    rulerLayerRef.current = L.layerGroup().addTo(map);
     weatherCtrlRef.current = new WeatherCanvasController(map);
     mapRef.current = map;
 
@@ -635,6 +640,67 @@ export default function FlightRadarMap({
       }).addTo(map);
     }
   }, [compareDee, aircraft]);
+
+  // 8d. Régua Geodésica ponto-a-ponto no mapa
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = rulerLayerRef.current;
+    if (!map || !layer) return;
+
+    if (!rulerMode) {
+      layer.clearLayers();
+      rulerPtsRef.current = [];
+      map.getContainer().style.cursor = '';
+      return;
+    }
+
+    map.getContainer().style.cursor = 'crosshair';
+    const redrawRuler = () => {
+      layer.clearLayers();
+      const pts = rulerPtsRef.current;
+      pts.forEach((p, idx) => {
+        L.circleMarker(p, {
+          radius: 5,
+          color: '#06b6d4',
+          fillColor: idx === 0 ? '#06b6d4' : '#fbbc04',
+          fillOpacity: 1,
+          weight: 2
+        }).addTo(layer);
+      });
+      if (pts.length === 2) {
+        const [p1, p2] = pts;
+        const arc = buildGreatCircleArc(p1[0], p1[1], p2[0], p2[1], 32);
+        L.polyline(arc, { color: '#06b6d4', weight: 2.5, dashArray: '6, 6' }).addTo(layer);
+        const distKm = haversineDistanceKm(p1[0], p1[1], p2[0], p2[1]);
+        const distNm = distKm * 0.539957;
+        const az = Math.round(calculateAzimuthDeg(p1[0], p1[1], p2[0], p2[1]));
+        const mid: [number, number] = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+        const labelIcon = L.divIcon({
+          className: 'ruler-badge',
+          html: `<div style="background:#0f172a; border:1px solid #06b6d4; color:#f8fafc; padding:3px 7px; border-radius:6px; font-size:10.5px; font-weight:700; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.45);">${distKm.toFixed(1)} km · ${distNm.toFixed(1)} NM · ${az}°</div>`,
+          iconSize: [140, 22],
+          iconAnchor: [70, 11]
+        });
+        L.marker(mid, { icon: labelIcon, interactive: false, zIndexOffset: 950 }).addTo(layer);
+      }
+    };
+
+    const handleMapClick = (e: L.LeafletMouseEvent) => {
+      const nextPt: [number, number] = [e.latlng.lat, e.latlng.lng];
+      if (rulerPtsRef.current.length >= 2) {
+        rulerPtsRef.current = [nextPt];
+      } else {
+        rulerPtsRef.current = [...rulerPtsRef.current, nextPt];
+      }
+      redrawRuler();
+    };
+
+    map.on('click', handleMapClick);
+    return () => {
+      map.off('click', handleMapClick);
+      map.getContainer().style.cursor = '';
+    };
+  }, [rulerMode]);
 
   // 9. Desenho da Rota Completa + Trajeto Real ao Selecionar Avião
   useEffect(() => {

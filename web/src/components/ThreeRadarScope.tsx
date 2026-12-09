@@ -65,6 +65,19 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
     beam.rotation.x = -Math.PI / 2;
     scene.add(beam);
 
+    // Pista LPPR (Francisco Sá Carneiro 17/35) em coordenadas ENU relativas ao DEE/ISEP
+    const cosLat = Math.cos(STATION_COORDINATES.lat * (Math.PI / 180));
+    const rwyX = (-8.6814 - STATION_COORDINATES.lon) * 111.32 * cosLat * 1.1;
+    const rwyZ = -(41.2481 - STATION_COORDINATES.lat) * 110.57 * 1.1;
+    const rwyMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.1, 4.2),
+      new THREE.MeshBasicMaterial({ color: 0xfbbc04, side: THREE.DoubleSide })
+    );
+    rwyMesh.rotation.x = -Math.PI / 2;
+    rwyMesh.rotation.z = (170 * Math.PI) / 180;
+    rwyMesh.position.set(rwyX, 0.25, rwyZ);
+    scene.add(rwyMesh);
+
     scene.add(aircraftGroupRef.current);
 
     // Raycaster para selecionar aeronaves clicando diretamente no 3D
@@ -137,6 +150,27 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
       .filter((ac) => ac && typeof ac.lat === 'number' && typeof ac.lon === 'number')
       .slice(0, 200);
 
+    const makeTextSprite = (label: string, bg: string) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 64;
+      const ctx2 = canvas.getContext('2d');
+      if (ctx2) {
+        ctx2.fillStyle = bg;
+        ctx2.fillRect(8, 8, 240, 48);
+        ctx2.font = 'bold 24px monospace';
+        ctx2.fillStyle = '#ffffff';
+        ctx2.textAlign = 'center';
+        ctx2.textBaseline = 'middle';
+        ctx2.fillText(label, 128, 33);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+      const sp = new THREE.Sprite(mat);
+      sp.scale.set(20, 5, 1);
+      return sp;
+    };
+
     localList.forEach((ac) => {
       const dx = (ac.lon! - STATION_COORDINATES.lon) * 111.32 * Math.cos(STATION_COORDINATES.lat * (Math.PI / 180)) * 1.1;
       const dz = -(ac.lat! - STATION_COORDINATES.lat) * 110.57 * 1.1;
@@ -169,6 +203,33 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
         acMesh.rotation.y = -ac.track * (Math.PI / 180);
       }
       group.add(acMesh);
+
+      // Vetor de rumo/velocidade à frente da aeronave no espaço 3D
+      if (typeof ac.track === 'number' && typeof ac.speed === 'number' && ac.speed > 50) {
+        const rad = (ac.track * Math.PI) / 180;
+        const vecLen = Math.min(22, Math.max(6, ac.speed / 28));
+        const vecGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(dx, dy, dz),
+          new THREE.Vector3(dx + Math.sin(rad) * vecLen, dy, dz - Math.cos(rad) * vecLen)
+        ]);
+        group.add(
+          new THREE.Line(
+            vecGeo,
+            new THREE.LineBasicMaterial({ color, transparent: true, opacity: isSelected ? 0.95 : 0.48 })
+          )
+        );
+      }
+
+      // Etiqueta 3D para avião selecionado, emergência ou contactos diretos DEE
+      if (isSelected || isEmergency || ac.source === 'rx_dee') {
+        const altFl = typeof ac.altitude === 'number' ? `FL${Math.round(ac.altitude / 100)}` : '';
+        const sp = makeTextSprite(
+          `${ac.callsign || ac.hex.toUpperCase()} ${altFl}`.trim(),
+          isEmergency ? 'rgba(234,67,53,0.9)' : isSelected ? 'rgba(245,158,11,0.9)' : 'rgba(26,115,232,0.82)'
+        );
+        sp.position.set(dx, dy + 6, dz);
+        group.add(sp);
+      }
 
       // Linha vertical de projeção no plano de radar (mostra altitude real no espaço 3D)
       const dropGeo = new THREE.BufferGeometry().setFromPoints([
