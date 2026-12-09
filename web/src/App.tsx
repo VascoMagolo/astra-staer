@@ -886,24 +886,24 @@ export default function App(): JSX.Element {
         <main style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', minWidth: 0 }}>
           {activeView === 'radar' && (
             <>
-              {/* BARRA DE CHIPS DE FILTRO ESTILO GOOGLE MAPS / YOUTUBE */}
+              {/* BARRA DE CHIPS DE FILTRO COMPACTA (SEM SCROLL HORIZONTAL EM DESKTOP) */}
               <div
                 style={{
-                  height: 46,
+                  minHeight: 44,
                   flexShrink: 0,
                   backgroundColor: theme.bgSurface,
                   borderBottom: `1px solid ${theme.border}`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '0 14px',
-                  gap: 12,
-                  overflowX: 'auto',
+                  padding: '4px 12px',
+                  gap: 8,
+                  flexWrap: 'wrap',
                   zIndex: 1010
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: '0.73rem', fontWeight: 600, color: theme.textMuted, marginRight: 2 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 600, color: theme.textMuted, marginRight: 2 }}>
                     Clima{weatherLoading ? '…' : ':'}
                   </span>
                   {WEATHER_OPTIONS.map((opt) => (
@@ -915,8 +915,8 @@ export default function App(): JSX.Element {
                         backgroundColor: weatherMode === opt.id ? theme.accentSoft : theme.bgElevated,
                         color: weatherMode === opt.id ? theme.accent : theme.textPrimary,
                         borderRadius: 8,
-                        padding: '4px 10px',
-                        fontSize: '0.75rem',
+                        padding: '4px 9px',
+                        fontSize: '0.73rem',
                         fontWeight: weatherMode === opt.id ? 600 : 500,
                         cursor: 'pointer',
                         whiteSpace: 'nowrap'
@@ -926,60 +926,70 @@ export default function App(): JSX.Element {
                     </button>
                   ))}
 
-                  <div style={{ width: 1, height: 18, backgroundColor: theme.border, margin: '0 4px' }} />
+                  <div style={{ width: 1, height: 18, backgroundColor: theme.border, margin: '0 3px' }} />
 
-                  {(['all', 'low', 'high'] as const).map((alt) => (
-                    <button
-                      key={alt}
-                      onClick={() => setAltitudeFilter(alt)}
-                      style={{
-                        border: `1px solid ${altitudeFilter === alt ? theme.accent : theme.border}`,
-                        backgroundColor: altitudeFilter === alt ? theme.accentSoft : theme.bgElevated,
-                        color: altitudeFilter === alt ? theme.accent : theme.textSecondary,
-                        borderRadius: 8,
-                        padding: '4px 9px',
-                        fontSize: '0.74rem',
-                        fontWeight: 500,
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {alt === 'all' ? 'Altitudes: Todas' : alt === 'low' ? '< 10k ft' : '> 10k ft'}
-                    </button>
-                  ))}
+                  <select
+                    aria-label="Filtrar por altitude"
+                    value={altitudeFilter}
+                    onChange={(e) => setAltitudeFilter(e.target.value as 'all' | 'low' | 'high')}
+                    style={{
+                      border: `1px solid ${altitudeFilter !== 'all' ? theme.accent : theme.border}`,
+                      backgroundColor: altitudeFilter !== 'all' ? theme.accentSoft : theme.bgElevated,
+                      color: altitudeFilter !== 'all' ? theme.accent : theme.textPrimary,
+                      borderRadius: 8,
+                      padding: '4px 8px',
+                      fontSize: '0.73rem',
+                      fontWeight: altitudeFilter !== 'all' ? 600 : 500,
+                      cursor: 'pointer',
+                      outline: 'none'
+                    }}
+                  >
+                    <option value="all" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                      Altitudes: Todas
+                    </option>
+                    <option value="low" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                      Baixa (&lt; 10k ft)
+                    </option>
+                    <option value="high" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                      Cruzeiro (&gt; 10k ft)
+                    </option>
+                  </select>
 
-                  <div style={{ width: 1, height: 18, backgroundColor: theme.border, margin: '0 4px' }} />
-
-                  {(
-                    [
-                      { id: 'all', label: 'Todos' },
-                      { id: 'dee', label: 'Só Antena DEE' },
-                      { id: 'tap', label: 'TAP' },
-                      { id: 'ryr', label: 'Ryanair' },
-                      { id: 'heavy', label: 'Widebody' }
-                    ] as Array<{ id: TrafficCategoryFilter; label: string }>
-                  ).map((cat) => (
-                    <button
-                      key={cat.id}
-                      onClick={() => setTrafficFilter(cat.id)}
-                      style={{
-                        border: `1px solid ${trafficFilter === cat.id ? theme.accent : theme.border}`,
-                        backgroundColor: trafficFilter === cat.id ? theme.accentSoft : theme.bgElevated,
-                        color: trafficFilter === cat.id ? theme.accent : theme.textSecondary,
-                        borderRadius: 8,
-                        padding: '4px 9px',
-                        fontSize: '0.74rem',
-                        fontWeight: trafficFilter === cat.id ? 600 : 500,
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {cat.label}
-                    </button>
-                  ))}
+                  <select
+                    aria-label="Filtrar por frota ou recetor"
+                    value={trafficFilter}
+                    onChange={(e) => setTrafficFilter(e.target.value as TrafficCategoryFilter)}
+                    style={{
+                      border: `1px solid ${trafficFilter !== 'all' ? theme.accent : theme.border}`,
+                      backgroundColor: trafficFilter !== 'all' ? theme.accentSoft : theme.bgElevated,
+                      color: trafficFilter !== 'all' ? theme.accent : theme.textPrimary,
+                      borderRadius: 8,
+                      padding: '4px 8px',
+                      fontSize: '0.73rem',
+                      fontWeight: trafficFilter !== 'all' ? 600 : 500,
+                      cursor: 'pointer',
+                      outline: 'none'
+                    }}
+                  >
+                    <option value="all" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                      Frota: Todas
+                    </option>
+                    <option value="dee" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                      Só Antena DEE (1090)
+                    </option>
+                    <option value="tap" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                      TAP Air Portugal
+                    </option>
+                    <option value="ryr" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                      Ryanair (RYR/RUK)
+                    </option>
+                    <option value="heavy" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                      Widebody (Long-Haul)
+                    </option>
+                  </select>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                   <button
                     onClick={() => {
                       setCompareDee((v) => {
@@ -1003,8 +1013,8 @@ export default function App(): JSX.Element {
                       backgroundColor: compareDee ? 'rgba(52,168,83,0.14)' : theme.bgElevated,
                       color: compareDee ? theme.success : theme.textPrimary,
                       borderRadius: 8,
-                      padding: '4px 10px',
-                      fontSize: '0.74rem',
+                      padding: '4px 9px',
+                      fontSize: '0.73rem',
                       fontWeight: 600,
                       cursor: 'pointer',
                       whiteSpace: 'nowrap'
@@ -1022,10 +1032,11 @@ export default function App(): JSX.Element {
                       backgroundColor: userLocation ? 'rgba(52,168,83,0.14)' : theme.bgElevated,
                       color: userLocation ? theme.success : theme.textPrimary,
                       borderRadius: 8,
-                      padding: '4px 10px',
-                      fontSize: '0.74rem',
+                      padding: '4px 8px',
+                      fontSize: '0.73rem',
                       fontWeight: 600,
-                      cursor: 'pointer'
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
                     }}
                   >
                     <LocateFixed size={13} /> GPS
@@ -1045,16 +1056,24 @@ export default function App(): JSX.Element {
                       backgroundColor: theme.bgElevated,
                       color: theme.textPrimary,
                       borderRadius: 8,
-                      padding: '4px 10px',
-                      fontSize: '0.74rem',
+                      padding: '4px 9px',
+                      fontSize: '0.73rem',
                       fontWeight: 500,
-                      cursor: 'pointer'
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
                     }}
                   >
                     Porto DEE
                   </button>
 
-                  <span style={{ fontSize: '0.75rem', color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                  <span
+                    style={{
+                      fontSize: '0.73rem',
+                      color: theme.textSecondary,
+                      fontVariantNumeric: 'tabular-nums',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
                     <strong style={{ color: theme.textPrimary }}>
                       {(totalGlobal && totalGlobal > filteredAircraft.length ? totalGlobal : filteredAircraft.length).toLocaleString()}
                     </strong>{' '}
