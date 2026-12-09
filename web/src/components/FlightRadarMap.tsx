@@ -367,8 +367,26 @@ export default function FlightRadarMap({
           a.source !== 'rx_dee'
       );
       const slots = Math.max(0, MAX_RENDERED_MARKERS - priority.length);
-      const stableRest = [...rest].sort((a, b) => hexScore(a.hex) - hexScore(b.hex)).slice(0, slots);
-      renderList = [...priority, ...stableRest];
+      const sortedRest = [...rest].sort((a, b) => hexScore(a.hex) - hexScore(b.hex));
+      if (zoom < 5 && slots > 0) {
+        // Garante que regiões mais distantes (Japão, Austrália, Médio Oriente, Brasil, EUA) aparecem sempre na vista global
+        const cellCounts = new Map<string, number>();
+        const spread: AircraftTelemetry[] = [];
+        const overflow: AircraftTelemetry[] = [];
+        for (const ac of sortedRest) {
+          const cellKey = `${Math.floor((ac.lat ?? 0) / 5)}:${Math.floor((ac.lon ?? 0) / 5)}`;
+          const count = cellCounts.get(cellKey) || 0;
+          if (count < 8) {
+            cellCounts.set(cellKey, count + 1);
+            spread.push(ac);
+          } else {
+            overflow.push(ac);
+          }
+        }
+        renderList = [...priority, ...[...spread, ...overflow].slice(0, slots)];
+      } else {
+        renderList = [...priority, ...sortedRest.slice(0, slots)];
+      }
     } else if (selectedAc && !renderList.some((a) => a.hex === selectedAc!.hex)) {
       renderList = [...renderList, selectedAc];
     }

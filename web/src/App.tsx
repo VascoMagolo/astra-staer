@@ -67,7 +67,8 @@ const QUICK_HUBS: Array<{ code: string; name: string; lat: number; lon: number; 
   { code: 'LEMD', name: 'Madrid', lat: 40.4719, lon: -3.5626, zoom: 7 },
   { code: 'EGLL', name: 'Londres', lat: 51.47, lon: -0.4543, zoom: 7 },
   { code: 'LFPG', name: 'Paris', lat: 49.0097, lon: 2.5479, zoom: 7 },
-  { code: 'KJFK', name: 'Nova Iorque', lat: 40.6413, lon: -73.7781, zoom: 7 }
+  { code: 'KJFK', name: 'Nova Iorque', lat: 40.6413, lon: -73.7781, zoom: 7 },
+  { code: 'RJTT', name: 'Tóquio', lat: 35.5494, lon: 139.7798, zoom: 7 }
 ];
 
 export default function App(): JSX.Element {

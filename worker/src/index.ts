@@ -333,8 +333,8 @@ export default {
         // Bundle único compacto de hubs globais (~110 KB, 1 read em cache -> <1.5ms CPU no Worker gratuito)
         const fetchGlobalHubs = async () => {
           if (scope !== 'global') return [];
-          const bundleFreshReq = new Request(`https://cache.staer.local/global-hub-bundle-v4`);
-          const bundleStaleReq = new Request(`https://cache.staer.local/global-hub-bundle-v4-stale`);
+          const bundleFreshReq = new Request(`https://cache.staer.local/global-hub-bundle-v5`);
+          const bundleStaleReq = new Request(`https://cache.staer.local/global-hub-bundle-v5-stale`);
           const freshHit = await cache.match(bundleFreshReq);
           if (freshHit) {
             const parsed: any = await freshHit.json();
@@ -357,39 +357,59 @@ export default {
           }
 
           const hubs = [
-            { lat: 40.4, lon: -3.7, id: 'iberia', max: 160 },
-            { lat: 49.8, lon: 4.0, id: 'eu_cen', max: 220 },
-            { lat: 40.7, lon: -74.0, id: 'use', max: 120 },
+            { lat: 40.4, lon: -3.7, id: 'iberia', max: 130 },
+            { lat: 49.8, lon: 4.0, id: 'eu_cen', max: 170 },
+            { lat: 40.7, lon: -74.0, id: 'use', max: 110 },
             { lat: 35.6, lon: 139.7, id: 'asia', max: 110 },
-            { lat: -23.5, lon: -46.6, id: 'sa', max: 100 },
-            { lat: 34.0, lon: -118.2, id: 'usw', max: 100 },
-            { lat: 25.2, lon: 55.3, id: 'me', max: 100 }
+            { lat: -23.5, lon: -46.6, id: 'sa', max: 90 },
+            { lat: 34.0, lon: -118.2, id: 'usw', max: 90 },
+            { lat: 25.2, lon: 55.3, id: 'me', max: 90 },
+            { lat: -33.8, lon: 151.2, id: 'aus', max: 80 }
           ];
 
-          const nextByHub: Record<string, any[]> = { ...prevByHub };
-          // Rotação incremental de 2 hubs quando já temos cache stale (mantém CPU < 2.5ms e evita 503 Worker limit)
-          const hasWarmBase = Object.keys(prevByHub).length >= 5;
-          const targetHubs = hasWarmBase
-            ? [hubs[prevCursor % hubs.length], hubs[(prevCursor + 1) % hubs.length]]
-            : hubs.slice(0, 5);
-          const nextCursor = hasWarmBase ? (prevCursor + 2) % hubs.length : 5;
-
-          await Promise.all(
-            targetHubs.map(async (h) => {
-              try {
-                const res = await fetchWithTimeout(
-                  `https://api.adsb.lol/v2/lat/${h.lat}/lon/${h.lon}/dist/250`,
-                  2200
-                );
-                if (res.ok) {
-                  const j: any = await res.json();
-                  if (j && Array.isArray(j.ac) && j.ac.length > 0) {
-                    nextByHub[h.id] = compactAdsbList(j.ac, h.max);
-                  }
+          const fetchSingleHub = async (h: { lat: number; lon: number; id: string; max: number }) => {
+            try {
+              const res = await fetchWithTimeout(
+                `https://api.adsb.lol/v2/lat/${h.lat}/lon/${h.lon}/dist/250`,
+                2200
+              );
+              if (res.ok) {
+                const j: any = await res.json();
+                if (j && Array.isArray(j.ac) && j.ac.length > 0) {
+                  nextByHub[h.id] = compactAdsbList(j.ac, h.max);
+                  return;
                 }
-              } catch {}
-            })
-          );
+              }
+            } catch {}
+            // Fallback rápido para opendata.adsb.fi caso adsb.lol falhe num hub (ex.: Japão / Austrália)
+            try {
+              const res2 = await fetchWithTimeout(
+                `https://opendata.adsb.fi/api/v2/lat/${h.lat}/lon/${h.lon}/dist/250`,
+                2200
+              );
+              if (res2.ok) {
+                const j2: any = await res2.json();
+                if (j2 && Array.isArray(j2.aircraft) && j2.aircraft.length > 0) {
+                  nextByHub[h.id] = compactAdsbList(j2.aircraft, h.max);
+                }
+              }
+            } catch {}
+          };
+
+          const nextByHub: Record<string, any[]> = { ...prevByHub };
+          // No arranque frio carrega TODOS os 8 hubs em 2 levas (Japão/Austrália/EUA/Europa logo de início); depois roda 2 hubs por ciclo (<2.5ms CPU)
+          const hasWarmBase = Object.keys(prevByHub).length >= 7;
+          const nextCursor = hasWarmBase ? (prevCursor + 2) % hubs.length : 0;
+
+          if (hasWarmBase) {
+            await Promise.all([
+              fetchSingleHub(hubs[prevCursor % hubs.length]),
+              fetchSingleHub(hubs[(prevCursor + 1) % hubs.length])
+            ]);
+          } else {
+            await Promise.all(hubs.slice(0, 4).map(fetchSingleHub));
+            await Promise.all(hubs.slice(4).map(fetchSingleHub));
+          }
 
           const list = Object.values(nextByHub).flat();
           if (list.length > 0) {
