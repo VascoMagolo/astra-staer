@@ -5,6 +5,7 @@ export type AirframeFamily =
   | 'airbus_nb'
   | 'widebody_twin'
   | 'quad_heavy'
+  | 'b747_hump'
   | 'regional_t_tail'
   | 'turboprop'
   | 'helicopter';
@@ -43,7 +44,7 @@ const LIVERY_TABLE: Array<{ match: RegExp; livery: AirlineLivery }> = [
     }
   },
   {
-    match: /\b(TAP|TAP AIR PORTUGAL|TAP EXPRESS)\b/i,
+    match: /\b(TAP|RZO|TAP AIR PORTUGAL|TAP EXPRESS|AZORES)\b/i,
     livery: {
       id: 'tap',
       label: 'TAP Air Portugal',
@@ -94,6 +95,23 @@ const LIVERY_TABLE: Array<{ match: RegExp; livery: AirlineLivery }> = [
     }
   },
   {
+    match: /\b(AEA|AIR EUROPA)\b/i,
+    livery: {
+      id: 'aireuropa',
+      label: 'Air Europa',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#f8fafc',
+      stripeHex: '#0284c7',
+      tailHex: '#0284c7',
+      tailAccentHex: '#ffffff',
+      engineHex: '#0284c7',
+      wingletHex: '#0284c7',
+      wordmarkColor: '#0369a1',
+      wordmark: 'Air Europa',
+      tailCode: 'UX'
+    }
+  },
+  {
     match: /\b(VLG|VUELING)\b/i,
     livery: {
       id: 'vueling',
@@ -117,7 +135,7 @@ const LIVERY_TABLE: Array<{ match: RegExp; livery: AirlineLivery }> = [
       label: 'Lufthansa',
       fuselageHex: '#f8fafc',
       bellyHex: '#f8fafc',
-      stripeHex: '#0f172a',
+      stripeHex: '#0a1f44',
       tailHex: '#0a1f44',
       tailAccentHex: '#facc15',
       engineHex: '#0a1f44',
@@ -179,20 +197,54 @@ const LIVERY_TABLE: Array<{ match: RegExp; livery: AirlineLivery }> = [
     }
   },
   {
-    match: /\b(UAE|EMIRATES)\b/i,
+    match: /\b(SWR|SWISS)\b/i,
     livery: {
-      id: 'emirates',
-      label: 'Emirates',
+      id: 'swiss',
+      label: 'SWISS',
       fuselageHex: '#f8fafc',
-      bellyHex: '#f1f5f9',
-      stripeHex: '#b45309',
-      tailHex: '#b91c1c',
-      tailAccentHex: '#16a34a',
+      bellyHex: '#f8fafc',
+      stripeHex: '#dc2626',
+      tailHex: '#dc2626',
+      tailAccentHex: '#ffffff',
       engineHex: '#f8fafc',
-      wingletHex: '#b91c1c',
-      wordmarkColor: '#92400e',
-      wordmark: 'Emirates',
-      tailCode: 'EK'
+      wingletHex: '#dc2626',
+      wordmarkColor: '#b91c1c',
+      wordmark: 'SWISS',
+      tailCode: 'LX'
+    }
+  },
+  {
+    match: /\b(EXS|JET2)\b/i,
+    livery: {
+      id: 'jet2',
+      label: 'Jet2',
+      fuselageHex: '#e2e8f0',
+      bellyHex: '#dc2626',
+      stripeHex: '#dc2626',
+      tailHex: '#dc2626',
+      tailAccentHex: '#ffffff',
+      engineHex: '#dc2626',
+      wingletHex: '#dc2626',
+      wordmarkColor: '#b91c1c',
+      wordmark: 'Jet2',
+      tailCode: 'LS'
+    }
+  },
+  {
+    match: /\b(TOM|JAF|TFL|TUI|BLX)\b/i,
+    livery: {
+      id: 'tui',
+      label: 'TUI Fly',
+      fuselageHex: '#38bdf8',
+      bellyHex: '#f8fafc',
+      stripeHex: '#dc2626',
+      tailHex: '#0284c7',
+      tailAccentHex: '#dc2626',
+      engineHex: '#0284c7',
+      wingletHex: '#dc2626',
+      wordmarkColor: '#ffffff',
+      wordmark: 'TUI',
+      tailCode: 'TUI'
     }
   },
   {
@@ -202,14 +254,14 @@ const LIVERY_TABLE: Array<{ match: RegExp; livery: AirlineLivery }> = [
       label: 'Transavia',
       fuselageHex: '#f8fafc',
       bellyHex: '#16a34a',
-      stripeHex: '#16a34a',
+      stripeHex: '#00d66c',
       tailHex: '#00d66c',
       tailAccentHex: '#ffffff',
       engineHex: '#00d66c',
       wingletHex: '#00d66c',
       wordmarkColor: '#15803d',
       wordmark: 'transavia',
-      tailCode: 't'
+      tailCode: 'HV'
     }
   },
   {
@@ -227,6 +279,108 @@ const LIVERY_TABLE: Array<{ match: RegExp; livery: AirlineLivery }> = [
       wordmarkColor: '#c6007e',
       wordmark: 'WIZZ',
       tailCode: 'W6'
+    }
+  },
+  {
+    match: /\b(UAE|EMIRATES)\b/i,
+    livery: {
+      id: 'emirates',
+      label: 'Emirates',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#f1f5f9',
+      stripeHex: '#b45309',
+      tailHex: '#b91c1c',
+      tailAccentHex: '#16a34a',
+      engineHex: '#f8fafc',
+      wingletHex: '#b91c1c',
+      wordmarkColor: '#92400e',
+      wordmark: 'Emirates',
+      tailCode: 'EK'
+    }
+  },
+  {
+    match: /\b(QTR|QATAR)\b/i,
+    livery: {
+      id: 'qatar',
+      label: 'Qatar Airways',
+      fuselageHex: '#e2e8f0',
+      bellyHex: '#cbd5e1',
+      stripeHex: '#7f1d1d',
+      tailHex: '#7f1d1d',
+      tailAccentHex: '#e2e8f0',
+      engineHex: '#7f1d1d',
+      wingletHex: '#7f1d1d',
+      wordmarkColor: '#7f1d1d',
+      wordmark: 'QATAR',
+      tailCode: 'QR'
+    }
+  },
+  {
+    match: /\b(THY|TURKISH)\b/i,
+    livery: {
+      id: 'turkish',
+      label: 'Turkish Airlines',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#f1f5f9',
+      stripeHex: '#dc2626',
+      tailHex: '#dc2626',
+      tailAccentHex: '#ffffff',
+      engineHex: '#f8fafc',
+      wingletHex: '#dc2626',
+      wordmarkColor: '#991b1b',
+      wordmark: 'TURKISH',
+      tailCode: 'TK'
+    }
+  },
+  {
+    match: /\b(PGT|PEGASUS|SXS|SUNEXPRESS)\b/i,
+    livery: {
+      id: 'pegasus',
+      label: 'Pegasus / SunExpress',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#facc15',
+      stripeHex: '#facc15',
+      tailHex: '#eab308',
+      tailAccentHex: '#dc2626',
+      engineHex: '#eab308',
+      wingletHex: '#eab308',
+      wordmarkColor: '#b45309',
+      wordmark: 'PEGASUS',
+      tailCode: 'PC'
+    }
+  },
+  {
+    match: /\b(EIN|AER LINGUS)\b/i,
+    livery: {
+      id: 'aerlingus',
+      label: 'Aer Lingus',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#047857',
+      stripeHex: '#10b981',
+      tailHex: '#065f46',
+      tailAccentHex: '#34d399',
+      engineHex: '#047857',
+      wingletHex: '#047857',
+      wordmarkColor: '#065f46',
+      wordmark: 'Aer Lingus',
+      tailCode: 'EI'
+    }
+  },
+  {
+    match: /\b(SAS|SCANDINAVIAN)\b/i,
+    livery: {
+      id: 'sas',
+      label: 'SAS',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#e2e8f0',
+      stripeHex: '#1d4ed8',
+      tailHex: '#1e3a8a',
+      tailAccentHex: '#f8fafc',
+      engineHex: '#1e3a8a',
+      wingletHex: '#1e3a8a',
+      wordmarkColor: '#1e3a8a',
+      wordmark: 'SAS',
+      tailCode: 'SK'
     }
   },
   {
@@ -264,20 +418,105 @@ const LIVERY_TABLE: Array<{ match: RegExp; livery: AirlineLivery }> = [
     }
   },
   {
-    match: /\b(AAL|UAL|DAL|AMERICAN|UNITED|DELTA)\b/i,
+    match: /\b(SIA|SINGAPORE|CPA|CATHAY|EVA)\b/i,
     livery: {
-      id: 'us_major',
-      label: 'North America Carrier',
-      fuselageHex: '#f1f5f9',
-      bellyHex: '#cbd5e1',
-      stripeHex: '#1d4ed8',
+      id: 'asia_prem',
+      label: 'Asia Premium',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#e2e8f0',
+      stripeHex: '#d97706',
+      tailHex: '#0f172a',
+      tailAccentHex: '#f59e0b',
+      engineHex: '#0f172a',
+      wingletHex: '#f59e0b',
+      wordmarkColor: '#0f172a',
+      wordmark: 'AIRLINES',
+      tailCode: 'SQ'
+    }
+  },
+  {
+    match: /\b(AAL|AMERICAN)\b/i,
+    livery: {
+      id: 'american',
+      label: 'American Airlines',
+      fuselageHex: '#cbd5e1',
+      bellyHex: '#94a3b8',
+      stripeHex: '#dc2626',
       tailHex: '#1e3a8a',
-      tailAccentHex: '#ef4444',
-      engineHex: '#475569',
+      tailAccentHex: '#dc2626',
+      engineHex: '#64748b',
       wingletHex: '#1e3a8a',
       wordmarkColor: '#1e3a8a',
-      wordmark: 'AIRLINES',
-      tailCode: 'US'
+      wordmark: 'American',
+      tailCode: 'AA'
+    }
+  },
+  {
+    match: /\b(DAL|DELTA)\b/i,
+    livery: {
+      id: 'delta',
+      label: 'Delta Air Lines',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#0f172a',
+      stripeHex: '#dc2626',
+      tailHex: '#0f172a',
+      tailAccentHex: '#dc2626',
+      engineHex: '#0f172a',
+      wingletHex: '#0f172a',
+      wordmarkColor: '#0f172a',
+      wordmark: 'DELTA',
+      tailCode: 'DL'
+    }
+  },
+  {
+    match: /\b(UAL|UNITED)\b/i,
+    livery: {
+      id: 'united',
+      label: 'United Airlines',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#1d4ed8',
+      stripeHex: '#0284c7',
+      tailHex: '#1e3a8a',
+      tailAccentHex: '#38bdf8',
+      engineHex: '#1d4ed8',
+      wingletHex: '#1d4ed8',
+      wordmarkColor: '#1e3a8a',
+      wordmark: 'UNITED',
+      tailCode: 'UA'
+    }
+  },
+  {
+    match: /\b(AZU|AZUL|TAM|LAN|LATAM|GLO|GOL)\b/i,
+    livery: {
+      id: 'latam',
+      label: 'LatAm Carrier',
+      fuselageHex: '#f8fafc',
+      bellyHex: '#1d4ed8',
+      stripeHex: '#f97316',
+      tailHex: '#1e1b4b',
+      tailAccentHex: '#f97316',
+      engineHex: '#1e3a8a',
+      wingletHex: '#f97316',
+      wordmarkColor: '#1e1b4b',
+      wordmark: 'LATAM',
+      tailCode: 'LA'
+    }
+  },
+  {
+    match: /\b(FDX|FEDEX|UPS|BCS|DHL|CLX|GTI)\b/i,
+    livery: {
+      id: 'cargo',
+      label: 'Cargo Express',
+      fuselageHex: '#facc15',
+      bellyHex: '#4c1d95',
+      stripeHex: '#dc2626',
+      tailHex: '#4c1d95',
+      tailAccentHex: '#f97316',
+      engineHex: '#4c1d95',
+      wingletHex: '#dc2626',
+      wordmarkColor: '#4c1d95',
+      wordmark: 'CARGO',
+      tailCode: 'CG'
     }
   }
 ];
@@ -292,20 +531,23 @@ export function resolveAirframeFamily(typeCode?: string | null, modelName?: stri
   if (/^(EC35|H135|B429|AS50|S76|AW39|R44|H145|EC45)/.test(code) || model.includes('HELICOPTER')) {
     return { family: 'helicopter', label: 'Helicóptero' };
   }
-  if (/^(AT7|AT4|DH8|SF34|B190|P20|P28|C172|C182|C208|PC12|TBM)/.test(code) || model.includes('ATR') || model.includes('DASH') || model.includes('CESSNA')) {
+  if (/^(AT7|AT4|DH8|SF34|B190|P20|P28|C172|C182|C208|PC12|TBM|M20P|DA42|PA3|BE30|G12T)/.test(code) || model.includes('ATR') || model.includes('DASH') || model.includes('CESSNA')) {
     return { family: 'turboprop', label: 'Turboélice / Ligeiro' };
   }
-  if (/^(A38|B74|A34)/.test(code) || model.includes('747') || model.includes('A380') || model.includes('A340')) {
+  if (/^(B74)/.test(code) || model.includes('747')) {
+    return { family: 'b747_hump', label: 'Boeing 747' };
+  }
+  if (/^(A38|A34)/.test(code) || model.includes('A380') || model.includes('A340')) {
     return { family: 'quad_heavy', label: 'Quadrimotor Heavy' };
   }
   if (/^(B77|B78|B76|A33|A35|MD11)/.test(code) || model.includes('777') || model.includes('787') || model.includes('767') || model.includes('A330') || model.includes('A350')) {
     return { family: 'widebody_twin', label: 'Widebody Bimotor' };
   }
-  if (/^(CRJ|E135|E145|F70|F100|MD8|B712)/.test(code) || model.includes('CRJ')) {
-    return { family: 'regional_t_tail', label: 'Regional Cauda em T' };
+  if (/^(CRJ|E135|E145|E55P|CL35|CL60|GL5T|GLEX|GLF|LJ75|C510|C56X|F2TH|FA50|MD8|B712)/.test(code) || model.includes('CRJ') || model.includes('CHALLENGER') || model.includes('LEARJET') || model.includes('PHENOM')) {
+    return { family: 'regional_t_tail', label: 'Executivo / Regional T-Tail' };
   }
-  if (/^(B73|B37M|B38M|B39M|B75)/.test(code) || model.includes('BOEING 737') || model.includes('737')) {
-    return { family: 'boeing_nb', label: 'Boeing 737 Narrowbody' };
+  if (/^(B73|B37M|B38M|B39M|B75)/.test(code) || model.includes('737') || model.includes('757')) {
+    return { family: 'boeing_nb', label: 'Boeing Narrowbody' };
   }
   if (/^(A31|A32|A20N|A21N|BCS|E19|E29|E17)/.test(code) || model.includes('AIRBUS') || model.includes('EMBRAER')) {
     return { family: 'airbus_nb', label: code.startsWith('E') ? 'Embraer E-Jet' : 'Airbus Narrowbody' };
@@ -324,8 +566,8 @@ export function resolveAirlineLivery(
   }
   const prefix = (callsign || '').replace(/[^A-Z]/gi, '').slice(0, 3).toUpperCase();
   return {
-    id: 'default',
-    label: airlineName || operator || 'STAER Standard',
+    id: `custom_${prefix || 'std'}`,
+    label: airlineName || operator || (prefix ? `Operador ${prefix}` : 'STAER Standard'),
     fuselageHex: '#f8fafc',
     bellyHex: '#e2e8f0',
     stripeHex: '#1a73e8',
@@ -339,39 +581,52 @@ export function resolveAirlineLivery(
   };
 }
 
-function makeDecalPlaneTexture(
-  wordmark: string,
-  textColor: string,
-  bgHex: string,
-  stripeHex: string,
-  drawWindows: boolean
-): THREE.CanvasTexture {
+// Textura curva envolvente diretamente no cilindro da fuselagem (sem placas salientes!)
+function makeCurvedFuselageTexture(livery: AirlineLivery): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
+  canvas.width = 1024;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = bgHex;
-    ctx.fillRect(0, 0, 512, 128);
+    // Metade superior branca/cor principal, metade inferior barriga
+    ctx.fillStyle = livery.fuselageHex;
+    ctx.fillRect(0, 0, 1024, 512);
 
-    // Faixa inferior da pintura
-    ctx.fillStyle = stripeHex;
-    ctx.fillRect(0, 96, 512, 16);
+    // Barriga centrada em u=0.5 (x=512 -> parte inferior -Z do cilindro)
+    ctx.fillStyle = livery.bellyHex;
+    ctx.fillRect(365, 0, 294, 512);
 
-    if (drawWindows) {
-      ctx.fillStyle = '#1e293b';
-      for (let x = 28; x < 484; x += 20) {
-        ctx.beginPath();
-        ctx.roundRect(x, 62, 10, 14, 3);
-        ctx.fill();
-      }
+    // Faixas laterais contínuas de proa a cauda (ambos os flancos u=0.25 e u=0.75)
+    ctx.fillStyle = livery.stripeHex;
+    ctx.fillRect(338, 0, 24, 512);
+    ctx.fillRect(662, 0, 24, 512);
+
+    // Janelas da cabine nos flancos (v = y 95..415)
+    ctx.fillStyle = '#1e293b';
+    for (let y = 85; y <= 410; y += 22) {
+      ctx.fillRect(285, y, 16, 11);
+      ctx.fillRect(723, y, 16, 11);
     }
 
+    // Nome da companhia pintado direito nos dois lados da fuselagem curva
     ctx.font = 'bold 34px Inter, Arial, sans-serif';
-    ctx.fillStyle = textColor;
+    ctx.fillStyle = livery.wordmarkColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(wordmark, 256, 36);
+
+    // Flanco Estibordo (x ≈ 235)
+    ctx.save();
+    ctx.translate(232, 230);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText(livery.wordmark, 0, 0);
+    ctx.restore();
+
+    // Flanco Bombordo (x ≈ 790)
+    ctx.save();
+    ctx.translate(792, 230);
+    ctx.rotate(Math.PI / 2);
+    ctx.fillText(livery.wordmark, 0, 0);
+    ctx.restore();
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -388,7 +643,6 @@ function makeTailTexture(tailHex: string, accentHex: string, tailCode: string, i
     ctx.fillRect(0, 0, 256, 256);
 
     if (isRyanair) {
-      // Faixa e emblema dourado estilo harpa da Ryanair
       ctx.fillStyle = accentHex;
       ctx.beginPath();
       ctx.moveTo(45, 220);
@@ -442,26 +696,18 @@ export function buildDetailedAircraftMesh(
     return m;
   };
 
-  const fuseMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.fuselageHex, metalness: 0.22, roughness: 0.35 }));
-  const bellyMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.bellyHex, metalness: 0.25, roughness: 0.42 }));
-  const wingMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.3, roughness: 0.38 }));
-  const engineMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.engineHex, metalness: 0.35, roughness: 0.35 }));
-  const wingletMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.wingletHex, metalness: 0.25, roughness: 0.4 }));
+  const fuseTex = makeCurvedFuselageTexture(livery);
+  textures.push(fuseTex);
+  const hullMat = trackMat(new THREE.MeshStandardMaterial({ map: fuseTex, metalness: 0.18, roughness: 0.36 }));
+  const plainFuseMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.fuselageHex, metalness: 0.2, roughness: 0.36 }));
+  const wingMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.28, roughness: 0.38 }));
+  const engineMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.engineHex, metalness: 0.32, roughness: 0.36 }));
+  const wingletMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.wingletHex, metalness: 0.24, roughness: 0.4 }));
   const darkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.55, roughness: 0.25 }));
 
   const tailTex = makeTailTexture(livery.tailHex, livery.tailAccentHex, livery.tailCode, livery.id === 'ryanair');
   textures.push(tailTex);
   const tailMat = trackMat(new THREE.MeshStandardMaterial({ map: tailTex, metalness: 0.15, roughness: 0.45 }));
-
-  const decalTex = makeDecalPlaneTexture(
-    livery.wordmark,
-    livery.wordmarkColor,
-    livery.fuselageHex,
-    livery.stripeHex,
-    family !== 'helicopter'
-  );
-  textures.push(decalTex);
-  const decalMat = trackMat(new THREE.MeshStandardMaterial({ map: decalTex, metalness: 0.1, roughness: 0.4 }));
 
   if (family === 'helicopter') {
     const cabin = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(2.1, 16, 12)), tailMat);
@@ -472,7 +718,7 @@ export function buildDetailedAircraftMesh(
     glass.position.set(0, 1.1, 0.2);
     group.add(glass);
 
-    const boom = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.42, 6.5, 10)), fuseMat);
+    const boom = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.42, 6.5, 10)), plainFuseMat);
     boom.position.set(0, -4.4, 0.35);
     group.add(boom);
 
@@ -501,62 +747,48 @@ export function buildDetailedAircraftMesh(
     };
   }
 
-  // Parâmetros de proporção real por família
-  const isWide = family === 'widebody_twin' || family === 'quad_heavy';
-  const isQuad = family === 'quad_heavy';
+  const isWide = family === 'widebody_twin' || family === 'quad_heavy' || family === 'b747_hump';
+  const isQuad = family === 'quad_heavy' || family === 'b747_hump';
+  const is747 = family === 'b747_hump';
   const isProp = family === 'turboprop';
   const isTTail = family === 'regional_t_tail';
-  const isBoeing = family === 'boeing_nb';
+  const isBoeing = family === 'boeing_nb' || family === 'b747_hump';
 
-  const r = isWide ? 1.42 : family === 'regional_t_tail' ? 0.88 : isProp ? 0.78 : 1.08;
+  const r = isWide ? 1.44 : isTTail ? 0.88 : isProp ? 0.78 : 1.08;
   const fLen = isWide ? 16.5 : isProp ? 9.5 : 13.4;
   const halfLen = fLen / 2;
   const wingSpanHalf = isWide ? 11.2 : isProp ? 7.6 : 8.6;
   const wingChord = isWide ? 3.2 : isProp ? 1.9 : 2.55;
   const sweep = isProp ? 0.04 : isWide ? 0.34 : 0.28;
 
-  // Fuselagem principal + barriga pintada
-  const fuselage = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r, r * 0.96, fLen, 18)), fuseMat);
+  // Fuselagem curva com textura integrada diretamente no casco (sem planos salientes!)
+  const fuselage = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r, r * 0.96, fLen, 24)), hullMat);
   group.add(fuselage);
 
-  const belly = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r * 1.005, r * 0.97, fLen * 0.96, 14, 1, false, Math.PI * 0.5, Math.PI)), bellyMat);
-  belly.rotation.y = Math.PI * 0.5;
-  group.add(belly);
+  // Corcova superior caraterística do Boeing 747
+  if (is747) {
+    const hump = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r * 0.72, r * 0.84, fLen * 0.42, 16)), plainFuseMat);
+    hump.position.set(0, halfLen * 0.46, r * 0.56);
+    group.add(hump);
+  }
 
-  // Painéis laterais com decalque da companhia aérea + janelas (ambos os flancos)
-  const decalW = fLen * 0.72;
-  const decalH = r * 1.15;
-  const leftDecal = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(decalW, decalH)), decalMat);
-  leftDecal.position.set(-(r + 0.03), 0.3, 0.15);
-  leftDecal.rotation.order = 'YXZ';
-  leftDecal.rotation.y = -Math.PI / 2;
-  leftDecal.rotation.x = Math.PI / 2;
-  group.add(leftDecal);
-
-  const rightDecal = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(decalW, decalH)), decalMat);
-  rightDecal.position.set(r + 0.03, 0.3, 0.15);
-  rightDecal.rotation.order = 'YXZ';
-  rightDecal.rotation.y = Math.PI / 2;
-  rightDecal.rotation.x = Math.PI / 2;
-  group.add(rightDecal);
-
-  // Nariz aerodinâmico (+Y) + vidro do cockpit
+  // Nariz aerodinâmico (+Y) + para-brisas do cockpit
   const noseLen = isBoeing ? 3.9 : 3.5;
-  const nose = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(r, noseLen, 18)), fuseMat);
+  const nose = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(r, noseLen, 20)), plainFuseMat);
   nose.position.set(0, halfLen + noseLen / 2, 0);
   group.add(nose);
 
-  const cockpit = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(r * 1.1, noseLen * 0.42, r * 0.65)), darkMat);
+  const cockpit = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(r * 1.12, noseLen * 0.42, r * 0.65)), darkMat);
   cockpit.position.set(0, halfLen + noseLen * 0.25, r * 0.62);
   group.add(cockpit);
 
   // Cone de cauda (-Y)
-  const tailCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(r * 0.96, 3.6, 16)), fuseMat);
+  const tailCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(r * 0.96, 3.6, 18)), plainFuseMat);
   tailCone.rotation.z = Math.PI;
   tailCone.position.set(0, -halfLen - 1.8, 0.15);
   group.add(tailCone);
 
-  // Asas principais (altas para turboélice, baixas para jato)
+  // Asas principais em flecha
   const wingZ = isProp ? r * 0.85 : -r * 0.22;
   const leftWing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wingSpanHalf, wingChord, 0.26)), wingMat);
   leftWing.position.set(-wingSpanHalf * 0.52, -0.2, wingZ);
@@ -568,7 +800,6 @@ export function buildDetailedAircraftMesh(
   rightWing.rotation.z = -sweep;
   group.add(rightWing);
 
-  // Winglets / Sharklets nas pontas (incluindo split winglet caraterístico do Boeing 737)
   if (!isProp) {
     const tipX = wingSpanHalf * 0.96;
     const tipY = -0.2 - wingSpanHalf * 0.45 * Math.sin(sweep);
@@ -586,7 +817,7 @@ export function buildDetailedAircraftMesh(
     });
   }
 
-  // Motores (4 em quadrimotores, traseiros em CRJ, turboélices com hélices ou 2 turbofans sob as asas)
+  // Motores (4 em quadrimotores/B747, traseiros em cauda T, hélices em turboélices ou 2 turbofans)
   const engR = isWide ? 0.75 : isProp ? 0.38 : 0.54;
   const engPositions: Array<[number, number, number]> = isQuad
     ? [
@@ -637,7 +868,7 @@ export function buildDetailedAircraftMesh(
   hStab.position.set(0, isTTail ? -halfLen - 1.1 : -halfLen - 0.6, isTTail ? r + vH * 0.88 : 0.3);
   group.add(hStab);
 
-  // Luzes de navegação (Vermelha bombordo / Verde estibordo / Farol branco na cauda)
+  // Luzes de navegação
   const portLight = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 8, 8)), trackMat(new THREE.MeshBasicMaterial({ color: '#ff3b30' })));
   portLight.position.set(-wingSpanHalf * 0.96, -0.2 - wingSpanHalf * 0.45 * Math.sin(sweep), wingZ);
   group.add(portLight);

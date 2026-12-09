@@ -314,21 +314,24 @@ export default function FlightSim3DView({
         }
 
         const pose = getInterpolatedPose();
-        const origin = maplibregl.MercatorCoordinate.fromLngLat([pose.lon, pose.lat], pose.altM);
-        const meterUnit = origin.meterInMercatorCoordinateUnits();
         const currentZoom = map.getZoom();
-
-        // Escala adaptativa por píxeis no ecrã: sempre legível a zoom 11 e grande em close-up zoom 15–18.5
         const cosLat = Math.max(0.2, Math.cos((pose.lat * Math.PI) / 180));
-        const metersPerPx = (40075000 * cosLat) / (512 * Math.pow(2, currentZoom));
-        const targetScreenPx = Math.min(480, Math.max(85, 115 * Math.pow(1.42, currentZoom - 13)));
-        const visualMetersPerUnit = Math.max(1.2, (targetScreenPx / 17.5) * metersPerPx);
+        const tileMeters = (40075000 * cosLat) / Math.pow(2, currentZoom);
+        // Mantém o avião sempre visível no centro-alto do ecrã em QUALQUER zoom (z8..z19), sem sair pelo topo
+        const visualAltM = pose.altM <= 15 ? 2 : Math.max(20, Math.min(pose.altM, tileMeters * 0.22));
+        const origin = maplibregl.MercatorCoordinate.fromLngLat([pose.lon, pose.lat], visualAltM);
+        const meterUnit = origin.meterInMercatorCoordinateUnits();
+
+        // Escala adaptativa por píxeis no ecrã: legível de longe e grande em close-up z15–18.8
+        const metersPerPx = tileMeters / 512;
+        const targetScreenPx = Math.min(520, Math.max(105, 130 * Math.pow(1.42, currentZoom - 13)));
+        const visualMetersPerUnit = Math.max(0.8, (targetScreenPx / 17.5) * metersPerPx);
         const modelScale = meterUnit * visualMetersPerUnit;
 
         const pitchAngle = Math.max(-0.26, Math.min(0.26, (pose.vertRate / 3500) * 0.22));
         modelHolder.rotation.set(pitchAngle, 0, (-pose.track * Math.PI) / 180, 'ZYX');
 
-        const groundDropLocalUnits = -pose.altM / visualMetersPerUnit;
+        const groundDropLocalUnits = -visualAltM / visualMetersPerUnit;
         const posAttr = dropLine.geometry.getAttribute('position') as THREE.BufferAttribute;
         posAttr.setXYZ(0, 0, 0, 0);
         posAttr.setXYZ(1, 0, 0, groundDropLocalUnits);
@@ -447,23 +450,26 @@ export default function FlightSim3DView({
       lastCamMs = now;
 
       const pose = getInterpolatedPose();
+      const cz = map.getZoom();
+      const tileMeters = (40075000 * Math.max(0.2, Math.cos((pose.lat * Math.PI) / 180))) / Math.pow(2, cz);
+      const visualAltM = pose.altM <= 15 ? 2 : Math.max(20, Math.min(pose.altM, tileMeters * 0.22));
       let targetLon = pose.lon;
       let targetLat = pose.lat;
-      let pitch = 66;
+      let pitch = 62;
 
       if (mode === 'cockpit') {
         const rad = (pose.track * Math.PI) / 180;
         const aheadKm = 1.6;
         targetLat += (aheadKm / 111.32) * Math.cos(rad);
         targetLon += (aheadKm / (111.32 * Math.max(0.2, Math.cos((pose.lat * Math.PI) / 180)))) * Math.sin(rad);
-        pitch = 80;
+        pitch = 78;
       }
 
-      // Nota: NÃO passa 'zoom' ao jumpTo para permitir zoom livre (roda do rato / pinch mobile / + e -)
+      // Centra a elevação exatamente na aeronave para que permaneça centrada a qualquer zoom
       try {
         map.jumpTo({
           center: [targetLon, targetLat],
-          elevation: pose.altM,
+          elevation: visualAltM * 0.72,
           bearing: pose.track,
           pitch
         });
@@ -507,10 +513,12 @@ export default function FlightSim3DView({
     }, 280);
   };
 
-  const flightChoices = aircraft
+  const rawChoices = aircraft
     .filter((a) => typeof a.lat === 'number' && typeof a.lon === 'number')
     .sort((a, b) => (b.source === 'rx_dee' ? 1 : 0) - (a.source === 'rx_dee' ? 1 : 0) || (b.altitude ?? 0) - (a.altitude ?? 0))
     .slice(0, 60);
+  const flightChoices =
+    activeAc && !rawChoices.some((f) => f.hex === activeAc.hex) ? [activeAc, ...rawChoices] : rawChoices;
 
   const origCode = selectedDetails?.route?.origin?.iata || selectedDetails?.route?.origin?.icao || null;
   const destCode = selectedDetails?.route?.destination?.iata || selectedDetails?.route?.destination?.icao || null;
