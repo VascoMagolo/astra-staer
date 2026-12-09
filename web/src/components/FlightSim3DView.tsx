@@ -69,6 +69,10 @@ export default function FlightSim3DView({
   const styleInitializedRef = useRef(false);
   const isUserGestureRef = useRef(false);
   const userGestureTimerRef = useRef<number | null>(null);
+  const orbitBearingOffsetRef = useRef<number>(0);
+  const orbitPitchRef = useRef<number | null>(null);
+  const isRightDraggingRef = useRef<boolean>(false);
+  const freePanModeRef = useRef<boolean>(false);
 
   const [cameraMode, setCameraMode] = useState<SimCameraMode>('chase');
   const [mapStyle, setMapStyle] = useState<SimMapStyle>('satellite');
@@ -206,12 +210,20 @@ export default function FlightSim3DView({
       zoom: initialZoom,
       minZoom: 6,
       maxZoom: 19,
-      pitch: 66,
+      pitch: 64,
       bearing: initPose.track,
       maxPitch: 85,
+      dragRotate: true,
+      pitchWithRotate: true,
+      touchPitch: true,
+      centerClampedToGround: false,
       antialias: true
     } as any);
     mapRef.current = map;
+    try {
+      (map as any).setCenterClampedToGround?.(false);
+      (map.dragRotate as any)?.enable?.({ around: 'center', movement: 'linear' });
+    } catch {}
 
     const markUserGesture = (graceMs = 220) => {
       isUserGestureRef.current = true;
@@ -221,13 +233,73 @@ export default function FlightSim3DView({
       }, graceMs);
     };
 
-    map.on('zoomstart', () => markUserGesture(450));
+    const syncOrbitFromCamera = () => {
+      const p = getInterpolatedPose();
+      orbitBearingOffsetRef.current = map.getBearing() - p.track;
+      orbitPitchRef.current = map.getPitch();
+    };
+
+    const canvas = map.getCanvas();
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+    const onCanvasMouseDown = (e: MouseEvent) => {
+      if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
+        isRightDraggingRef.current = true;
+        markUserGesture(600);
+      }
+    };
+    const onWindowMouseUp = () => {
+      if (isRightDraggingRef.current) {
+        syncOrbitFromCamera();
+        isRightDraggingRef.current = false;
+        markUserGesture(60);
+      }
+    };
+    canvas.addEventListener('contextmenu', onContextMenu);
+    canvas.addEventListener('mousedown', onCanvasMouseDown);
+    window.addEventListener('mouseup', onWindowMouseUp);
+
+    map.on('zoomstart', () => markUserGesture(420));
     map.on('zoomend', () => {
       setSimZoom(Math.round(map.getZoom() * 10) / 10);
-      markUserGesture(150);
+      markUserGesture(120);
     });
-    map.on('dragstart', () => markUserGesture(450));
-    map.on('touchstart', () => markUserGesture(450));
+    map.on('rotatestart', () => {
+      isRightDraggingRef.current = true;
+      markUserGesture(500);
+    });
+    map.on('rotate', (e: any) => {
+      if (e?.originalEvent) {
+        syncOrbitFromCamera();
+        markUserGesture(200);
+      }
+    });
+    map.on('rotateend', () => {
+      syncOrbitFromCamera();
+      isRightDraggingRef.current = false;
+      markUserGesture(80);
+    });
+    map.on('pitchstart', () => {
+      isRightDraggingRef.current = true;
+      markUserGesture(500);
+    });
+    map.on('pitch', (e: any) => {
+      if (e?.originalEvent) {
+        syncOrbitFromCamera();
+        markUserGesture(200);
+      }
+    });
+    map.on('pitchend', () => {
+      syncOrbitFromCamera();
+      isRightDraggingRef.current = false;
+      markUserGesture(80);
+    });
+    map.on('dragstart', (e: any) => {
+      if (e?.originalEvent && e.originalEvent.button === 0 && !e.originalEvent.ctrlKey) {
+        if (cameraModeRef.current === 'orbit') freePanModeRef.current = true;
+      }
+      markUserGesture(350);
+    });
+    map.on('touchstart', () => markUserGesture(420));
 
     let threeCamera: THREE.Camera;
     let threeScene: THREE.Scene;
@@ -317,8 +389,14 @@ export default function FlightSim3DView({
         const currentZoom = map.getZoom();
         const cosLat = Math.max(0.2, Math.cos((pose.lat * Math.PI) / 180));
         const tileMeters = (40075000 * cosLat) / Math.pow(2, currentZoom);
-        // Mantém o avião sempre visível no centro-alto do ecrã em QUALQUER zoom (z8..z19), sem sair pelo topo
-        const visualAltM = pose.altM <= 15 ? 2 : Math.max(20, Math.min(pose.altM, tileMeters * 0.22));
+        let terrainElevM = 0;
+        try {
+          terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
+        } catch {}
+        // Mantém o avião sempre visível acima do terreno real em QUALQUER zoom (z6..z19) e altitude
+        const aglRealM = Math.max(40, pose.altM - terrainElevM);
+        const visualHoverM = pose.altM <= 15 ? 2 : Math.max(24, Math.min(aglRealM, tileMeters * 0.22));
+        const visualAltM = terrainElevM + visualHoverM;
         const origin = maplibregl.MercatorCoordinate.fromLngLat([pose.lon, pose.lat], visualAltM);
         const meterUnit = origin.meterInMercatorCoordinateUnits();
 
@@ -331,7 +409,7 @@ export default function FlightSim3DView({
         const pitchAngle = Math.max(-0.26, Math.min(0.26, (pose.vertRate / 3500) * 0.22));
         modelHolder.rotation.set(pitchAngle, 0, (-pose.track * Math.PI) / 180, 'ZYX');
 
-        const groundDropLocalUnits = -visualAltM / visualMetersPerUnit;
+        const groundDropLocalUnits = -visualHoverM / visualMetersPerUnit;
         const posAttr = dropLine.geometry.getAttribute('position') as THREE.BufferAttribute;
         posAttr.setXYZ(0, 0, 0, 0);
         posAttr.setXYZ(1, 0, 0, groundDropLocalUnits);
@@ -363,6 +441,7 @@ export default function FlightSim3DView({
       }
       try {
         map.setTerrain({ source: 'terrain-dem', exaggeration: 1.35 });
+        (map as any).setCenterClampedToGround?.(false);
       } catch {}
 
       try {
@@ -444,18 +523,31 @@ export default function FlightSim3DView({
     const tickCamera = (now: number) => {
       rafId = requestAnimationFrame(tickCamera);
       const mode = cameraModeRef.current;
-      // Em Órbita Livre ou durante gesto de zoom/arraste do utilizador não sobrescreve a câmara
-      if (mode === 'orbit' || isUserGestureRef.current) return;
+      // Pausa durante arraste com Mouse 2, zoom, ou se o utilizador fez pan livre em Órbita
+      if (isUserGestureRef.current || isRightDraggingRef.current) return;
+      if (mode === 'orbit' && freePanModeRef.current) return;
       if (now - lastCamMs < 33) return;
       lastCamMs = now;
 
       const pose = getInterpolatedPose();
       const cz = map.getZoom();
       const tileMeters = (40075000 * Math.max(0.2, Math.cos((pose.lat * Math.PI) / 180))) / Math.pow(2, cz);
-      const visualAltM = pose.altM <= 15 ? 2 : Math.max(20, Math.min(pose.altM, tileMeters * 0.22));
+      let terrainElevM = 0;
+      try {
+        terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
+      } catch {}
+      const aglRealM = Math.max(40, pose.altM - terrainElevM);
+      const visualHoverM = pose.altM <= 15 ? 2 : Math.max(24, Math.min(aglRealM, tileMeters * 0.22));
+      const cameraElevM = terrainElevM + visualHoverM * 0.86;
       let targetLon = pose.lon;
       let targetLat = pose.lat;
-      let pitch = 62;
+
+      if (mode === 'orbit') {
+        orbitBearingOffsetRef.current = (orbitBearingOffsetRef.current + 0.42) % 360;
+      }
+
+      const bearing = pose.track + orbitBearingOffsetRef.current;
+      let pitch = orbitPitchRef.current ?? 64;
 
       if (mode === 'cockpit') {
         const rad = (pose.track * Math.PI) / 180;
@@ -465,12 +557,12 @@ export default function FlightSim3DView({
         pitch = 78;
       }
 
-      // Centra a elevação exatamente na aeronave para que permaneça centrada a qualquer zoom
+      // Centra a elevação na aeronave respeitando o ângulo 360° escolhido com Mouse 2
       try {
         map.jumpTo({
           center: [targetLon, targetLat],
-          elevation: visualAltM * 0.72,
-          bearing: pose.track,
+          elevation: cameraElevM,
+          bearing: mode === 'cockpit' ? pose.track : bearing,
           pitch
         });
       } catch {}
@@ -479,6 +571,9 @@ export default function FlightSim3DView({
 
     return () => {
       cancelAnimationFrame(rafId);
+      canvas.removeEventListener('contextmenu', onContextMenu);
+      canvas.removeEventListener('mousedown', onCanvasMouseDown);
+      window.removeEventListener('mouseup', onWindowMouseUp);
       if (userGestureTimerRef.current) window.clearTimeout(userGestureTimerRef.current);
       styleReadyRef.current = false;
       if (currentBuilt) currentBuilt.dispose();
@@ -573,7 +668,13 @@ export default function FlightSim3DView({
             name="sim3dFlight"
             aria-label="Selecionar voo para simulação 3D"
             value={activeAc?.hex || ''}
-            onChange={(e) => e.target.value && onSelectAircraft(e.target.value)}
+            onChange={(e) => {
+              if (!e.target.value) return;
+              orbitBearingOffsetRef.current = 0;
+              orbitPitchRef.current = null;
+              freePanModeRef.current = false;
+              onSelectAircraft(e.target.value);
+            }}
             style={{
               padding: '6px 8px',
               borderRadius: 8,
@@ -617,7 +718,21 @@ export default function FlightSim3DView({
             ).map((m) => (
               <button
                 key={m.id}
-                onClick={() => setCameraMode(m.id)}
+                title={
+                  m.id === 'chase'
+                    ? 'Centrar atrás do avião · Botão Direito (Mouse 2) roda 360°'
+                    : m.id === 'orbit'
+                    ? 'Órbita 360° contínua · Botão Direito ajusta ângulo'
+                    : 'Vista da cabine'
+                }
+                onClick={() => {
+                  freePanModeRef.current = false;
+                  if (m.id === 'chase' || m.id === 'cockpit') {
+                    orbitBearingOffsetRef.current = 0;
+                    orbitPitchRef.current = null;
+                  }
+                  setCameraMode(m.id);
+                }}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -714,25 +829,26 @@ export default function FlightSim3DView({
         </div>
       </div>
 
-      {/* INSTRUMENTOS DE SIMULAÇÃO + MODELO/FOTO REAL (RESPONSIVO PARA MOBILE E DESKTOP) */}
+      {/* INSTRUMENTOS DE SIMULAÇÃO + MODELO/FOTO REAL (POSICIONADO MAIS ACIMA PARA NUNCA CORTAR) */}
       {activeAc && (
         <div
+          id="staer-sim3d-hud"
           style={{
             position: 'absolute',
-            bottom: 12,
+            bottom: 'calc(44px + env(safe-area-inset-bottom, 0px))',
             left: 10,
             right: 10,
-            maxWidth: 820,
+            maxWidth: 'min(820px, calc(100% - 20px))',
             margin: '0 auto',
             zIndex: 20,
             backgroundColor: theme.bgSurface,
             border: `1px solid ${theme.border}`,
             borderRadius: 12,
-            padding: '10px 12px',
+            padding: '9px 12px',
             boxShadow: theme.shadow,
             display: 'flex',
             alignItems: 'center',
-            gap: 12,
+            gap: 10,
             flexWrap: 'wrap'
           }}
         >

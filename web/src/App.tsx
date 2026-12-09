@@ -610,7 +610,7 @@ export default function App(): JSX.Element {
         display: 'flex',
         flexDirection: 'column',
         width: '100vw',
-        height: '100vh',
+        height: '100dvh',
         backgroundColor: theme.bgApp,
         color: theme.textPrimary,
         overflow: 'hidden'
@@ -1030,7 +1030,7 @@ export default function App(): JSX.Element {
         </nav>
 
         {/* ÁREA CENTRAL */}
-        <main style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', minWidth: 0 }}>
+        <main style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
           {activeView === 'radar' && (
             <>
               {/* BARRA DE CHIPS DE FILTRO COMPACTA (SEM SCROLL HORIZONTAL EM DESKTOP) */}
