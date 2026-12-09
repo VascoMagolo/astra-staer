@@ -243,14 +243,12 @@ export default {
           return null;
         };
 
-        // Hubs continentais e globais em cache (90s) em todos os níveis de zoom no modo Mundo
+        // Hubs continentais e globais em cache (120s) para manter <= 9 subrequests e evitar burst limits no Worker
         const fetchGlobalHubs = async () => {
           if (scope !== 'global') return [];
           const hubs = [
             { lat: 40.4, lon: -3.7, id: 'iberia' },
-            { lat: 51.5, lon: -0.1, id: 'uk' },
-            { lat: 49.5, lon: 6.5, id: 'eu_cen' },
-            { lat: 41.9, lon: 12.5, id: 'eu_med' },
+            { lat: 49.8, lon: 4.0, id: 'eu_cen' },
             { lat: 40.7, lon: -74.0, id: 'use' },
             { lat: 34.0, lon: -118.2, id: 'usw' },
             { lat: 25.2, lon: 55.3, id: 'me' },
@@ -260,9 +258,9 @@ export default {
           const results = await Promise.all(
             hubs.map((h) =>
               fetchJsonWithEdgeCache(
-                `https://cache.staer.local/hub-v2-${h.id}`,
+                `https://cache.staer.local/hub-v3-${h.id}`,
                 `https://api.adsb.lol/v2/lat/${h.lat}/lon/${h.lon}/dist/250`,
-                90,
+                120,
                 ctx,
                 2500
               )

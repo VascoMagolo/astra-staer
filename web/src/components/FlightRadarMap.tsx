@@ -350,15 +350,13 @@ export default function FlightRadarMap({
         (a) =>
           a.hex === selectedHex ||
           (a.squawk && EMERGENCY_SQUAWKS.has(a.squawk)) ||
-          a.source === 'rx_dee' ||
-          a.source === 'adsb_fi'
+          a.source === 'rx_dee'
       );
       const rest = inView.filter(
         (a) =>
           a.hex !== selectedHex &&
           !(a.squawk && EMERGENCY_SQUAWKS.has(a.squawk)) &&
-          a.source !== 'rx_dee' &&
-          a.source !== 'adsb_fi'
+          a.source !== 'rx_dee'
       );
       const slots = Math.max(0, MAX_RENDERED_MARKERS - priority.length);
       const stableRest = [...rest].sort((a, b) => hexScore(a.hex) - hexScore(b.hex)).slice(0, slots);
