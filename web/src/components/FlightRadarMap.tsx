@@ -38,8 +38,17 @@ interface Props {
   onVisibleCountChange?: (count: number) => void;
 }
 
-const MAX_RENDERED_MARKERS = 420;
+const MAX_RENDERED_MARKERS = 500;
 const EMERGENCY_SQUAWKS = new Set(['7700', '7600', '7500']);
+
+function hexScore(hex: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < hex.length; i++) {
+    h ^= hex.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
 
 export default function FlightRadarMap({
   aircraft,
@@ -65,6 +74,12 @@ export default function FlightRadarMap({
   const userMarkerRef = useRef<L.Marker | null>(null);
   const markersRef = useRef<{ [hex: string]: L.Marker }>({});
   const lastIconHtmlRef = useRef<{ [hex: string]: string }>({});
+  const markerStateRef = useRef<{
+    [hex: string]: { lat: number; lon: number; zIndex: number; tooltipHtml: string };
+  }>({});
+  const isAnimatingZoomRef = useRef(false);
+  const selectedHexRef = useRef(selectedHex);
+  selectedHexRef.current = selectedHex;
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const weatherCtrlRef = useRef<WeatherCanvasController | null>(null);
   const liveTrailRef = useRef<{ [hex: string]: [number, number][] }>({});
@@ -90,7 +105,12 @@ export default function FlightRadarMap({
       zoom: 8,
       minZoom: 2,
       maxZoom: 16,
-      worldCopyJump: true,
+      worldCopyJump: false,
+      maxBounds: [
+        [-85, -180],
+        [85, 180]
+      ],
+      maxBoundsViscosity: 0.9,
       zoomControl: false,
       attributionControl: false
     });
@@ -156,7 +176,18 @@ export default function FlightRadarMap({
       setViewportTick((t) => t + 1);
     };
 
-    map.on('moveend zoomend', emitViewport);
+    const handleZoomStart = () => {
+      isAnimatingZoomRef.current = true;
+    };
+
+    const handleZoomEnd = () => {
+      isAnimatingZoomRef.current = false;
+      emitViewport();
+    };
+
+    map.on('zoomstart', handleZoomStart);
+    map.on('zoomend', handleZoomEnd);
+    map.on('moveend', emitViewport);
 
     const timer = setTimeout(() => {
       try {
@@ -167,7 +198,9 @@ export default function FlightRadarMap({
 
     return () => {
       clearTimeout(timer);
-      map.off('moveend zoomend', emitViewport);
+      map.off('zoomstart', handleZoomStart);
+      map.off('zoomend', handleZoomEnd);
+      map.off('moveend', emitViewport);
       weatherCtrlRef.current?.destroy();
       weatherCtrlRef.current = null;
       Object.values(markersRef.current).forEach((marker) => {
@@ -257,11 +290,11 @@ export default function FlightRadarMap({
   useEffect(() => {
     if (!mapRef.current || !fitBoundsCommand) return;
     mapRef.current.fitBounds(fitBoundsCommand.bounds, {
-      paddingTopLeft: [selectedHex ? 405 : 60, 60],
+      paddingTopLeft: [selectedHexRef.current ? 405 : 60, 60],
       paddingBottomRight: [60, 60],
       maxZoom: 9
     });
-  }, [fitBoundsCommand, selectedHex]);
+  }, [fitBoundsCommand]);
 
   // 6. Camada Open-Meteo (Vento, Temperatura, Humidade)
   useEffect(() => {
@@ -281,6 +314,8 @@ export default function FlightRadarMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    // Evita interromper a animação CSS de zoom do Leaflet (.leaflet-zoom-anim); após zoomend o viewportTick reexecuta
+    if (isAnimatingZoomRef.current || (map as any)._animatingZoom) return;
 
     if (selectedHex) {
       const selAc = aircraft.find((a) => a.hex === selectedHex);
@@ -326,8 +361,8 @@ export default function FlightRadarMap({
           a.source !== 'adsb_fi'
       );
       const slots = Math.max(0, MAX_RENDERED_MARKERS - priority.length);
-      const step = Math.max(1, Math.ceil(rest.length / Math.max(1, slots)));
-      renderList = [...priority, ...rest.filter((_, i) => i % step === 0).slice(0, slots)];
+      const stableRest = [...rest].sort((a, b) => hexScore(a.hex) - hexScore(b.hex)).slice(0, slots);
+      renderList = [...priority, ...stableRest];
     } else if (selectedAc && !renderList.some((a) => a.hex === selectedAc!.hex)) {
       renderList = [...renderList, selectedAc];
     }
@@ -413,25 +448,36 @@ export default function FlightRadarMap({
         </div>
       `;
 
+      const targetZ = isEmergency ? 1200 : isSelected ? 1000 : 0;
+
       try {
         if (markersRef.current[ac.hex]) {
           const marker = markersRef.current[ac.hex];
-          marker.setLatLng([acLat, acLon]);
+          const prev = markerStateRef.current[ac.hex];
+          if (!prev || prev.lat !== acLat || prev.lon !== acLon) {
+            marker.setLatLng([acLat, acLon]);
+          }
           if (lastIconHtmlRef.current[ac.hex] !== iconHtml) {
             marker.setIcon(customIcon);
             lastIconHtmlRef.current[ac.hex] = iconHtml;
           }
-          marker.setZIndexOffset(isEmergency ? 1200 : isSelected ? 1000 : 0);
-          marker.setTooltipContent(tooltipHtml);
+          if (!prev || prev.zIndex !== targetZ) {
+            marker.setZIndexOffset(targetZ);
+          }
+          if (!prev || prev.tooltipHtml !== tooltipHtml) {
+            marker.setTooltipContent(tooltipHtml);
+          }
+          markerStateRef.current[ac.hex] = { lat: acLat, lon: acLon, zIndex: targetZ, tooltipHtml };
         } else {
           const marker = L.marker([acLat, acLon], {
             icon: customIcon,
-            zIndexOffset: isEmergency ? 1200 : isSelected ? 1000 : 0
+            zIndexOffset: targetZ
           }).addTo(map);
           marker.bindTooltip(tooltipHtml, { direction: 'top', offset: [0, -10], opacity: 0.96 });
           marker.on('click', () => onSelectRef.current(ac.hex));
           markersRef.current[ac.hex] = marker;
           lastIconHtmlRef.current[ac.hex] = iconHtml;
+          markerStateRef.current[ac.hex] = { lat: acLat, lon: acLon, zIndex: targetZ, tooltipHtml };
         }
       } catch {}
     });
@@ -443,6 +489,7 @@ export default function FlightRadarMap({
         } catch (_) {}
         delete markersRef.current[hex];
         delete lastIconHtmlRef.current[hex];
+        delete markerStateRef.current[hex];
       }
     });
   }, [aircraft, selectedHex, viewportTick, theme, onVisibleCountChange]);

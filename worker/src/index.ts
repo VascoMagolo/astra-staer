@@ -243,11 +243,14 @@ export default {
           return null;
         };
 
-        // Hubs globais quando em zoom mundial (< 5) para mostrar tráfego intercontinental em < 450ms (cache 90s)
+        // Hubs continentais e globais em cache (90s) em todos os níveis de zoom no modo Mundo
         const fetchGlobalHubs = async () => {
-          if (scope !== 'global' || zoom >= 5) return [];
+          if (scope !== 'global') return [];
           const hubs = [
-            { lat: 51.5, lon: -0.1, id: 'eu' },
+            { lat: 40.4, lon: -3.7, id: 'iberia' },
+            { lat: 51.5, lon: -0.1, id: 'uk' },
+            { lat: 49.5, lon: 6.5, id: 'eu_cen' },
+            { lat: 41.9, lon: 12.5, id: 'eu_med' },
             { lat: 40.7, lon: -74.0, id: 'use' },
             { lat: 34.0, lon: -118.2, id: 'usw' },
             { lat: 25.2, lon: 55.3, id: 'me' },
@@ -257,7 +260,7 @@ export default {
           const results = await Promise.all(
             hubs.map((h) =>
               fetchJsonWithEdgeCache(
-                `https://cache.staer.local/hub-${h.id}`,
+                `https://cache.staer.local/hub-v2-${h.id}`,
                 `https://api.adsb.lol/v2/lat/${h.lat}/lon/${h.lon}/dist/250`,
                 90,
                 ctx,
@@ -458,11 +461,19 @@ export default {
 
         const totalBeforeCap = results.length;
 
-        // Se estivermos no globo inteiro sem bbox, envia amostra equilibrada (máx 500) para resposta < 120KB
-        if (results.length > 500) {
-          const priority = results.filter((a) => a.source === 'rx_dee' || a.source === 'adsb_fi');
-          const rest = results.filter((a) => a.source !== 'rx_dee' && a.source !== 'adsb_fi');
-          const slots = Math.max(0, 500 - priority.length);
+        // Prioriza sempre os voos dentro do viewport atual + DEE e limita o total global excedente de forma determinística
+        if (results.length > 2400) {
+          const inViewport = (a: any) =>
+            hasBounds &&
+            typeof a.lat === 'number' &&
+            typeof a.lon === 'number' &&
+            a.lat >= pSouth! - 3 &&
+            a.lat <= pNorth! + 3 &&
+            a.lon >= pWest! - 5 &&
+            a.lon <= pEast! + 5;
+          const priority = results.filter((a) => a.source === 'rx_dee' || inViewport(a));
+          const rest = results.filter((a) => a.source !== 'rx_dee' && !inViewport(a));
+          const slots = Math.max(0, 2400 - priority.length);
           const step = Math.max(1, Math.ceil(rest.length / Math.max(1, slots)));
           results = [...priority, ...rest.filter((_, i) => i % step === 0).slice(0, slots)];
         }

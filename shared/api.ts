@@ -30,7 +30,7 @@ export class StaerApiClient {
   /**
    * Obtém a telemetria ao vivo (Global OpenSky + Regional adsb.fi + Antena DEE)
    */
-  async getLiveTraffic(filters?: FilterParams): Promise<LiveTrafficResponse> {
+  async getLiveTraffic(filters?: FilterParams, signal?: AbortSignal): Promise<LiveTrafficResponse> {
     const params = new URLSearchParams();
     if (filters?.scope) params.append('scope', filters.scope);
     if (filters?.lat !== undefined) params.append('lat', filters.lat.toFixed(4));
@@ -47,7 +47,7 @@ export class StaerApiClient {
     if (filters?.min_rssi !== undefined) params.append('min_rssi', filters.min_rssi.toString());
 
     const queryString = params.toString() ? `?${params.toString()}` : '';
-    const res = await fetch(`${this.baseUrl}/api/live-traffic${queryString}`);
+    const res = await fetch(`${this.baseUrl}/api/live-traffic${queryString}`, signal ? { signal } : undefined);
 
     if (!res.ok) {
       throw new Error(`Falha ao obter telemetria: HTTP ${res.status}`);

@@ -342,6 +342,48 @@ export default function FlightDrawer({
                 </div>
               </div>
 
+              {(() => {
+                if (
+                  aircraft &&
+                  origin &&
+                  dest &&
+                  typeof origin.lat === 'number' &&
+                  typeof origin.lon === 'number' &&
+                  typeof dest.lat === 'number' &&
+                  typeof dest.lon === 'number' &&
+                  typeof aircraft.lat === 'number' &&
+                  typeof aircraft.lon === 'number'
+                ) {
+                  const totalKm = Math.max(1, haversineDistanceKm(origin.lat, origin.lon, dest.lat, dest.lon));
+                  const remKm = haversineDistanceKm(aircraft.lat, aircraft.lon, dest.lat, dest.lon);
+                  const flownKm = Math.max(0, totalKm - remKm);
+                  const pct = Math.min(99, Math.max(1, Math.round((flownKm / totalKm) * 100)));
+                  const remNm = Math.round(kmToNauticalMiles(remKm));
+                  const spdKmh = typeof aircraft.speed === 'number' && aircraft.speed > 40 ? aircraft.speed * 1.852 : null;
+                  const etaMin = spdKmh ? Math.round((remKm / spdKmh) * 60) : null;
+                  const etaText =
+                    etaMin !== null
+                      ? etaMin >= 60
+                        ? `~${Math.floor(etaMin / 60)}h ${etaMin % 60}m`
+                        : `~${etaMin} min`
+                      : null;
+                  return (
+                    <div style={{ marginTop: 10 }}>
+                      <div style={{ height: 5, borderRadius: 9999, backgroundColor: theme.bgSurface, overflow: 'hidden', border: `1px solid ${theme.border}` }}>
+                        <div style={{ width: `${pct}%`, height: '100%', backgroundColor: theme.accent, transition: 'width 0.4s ease' }} />
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5, fontSize: '0.68rem', color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                        <span>{pct}% concluído</span>
+                        <span>
+                          {remNm} NM restantes{etaText ? ` · ETA ${etaText}` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+
               {(origMetar || destMetar) ? (
                 <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${theme.border}`, display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.68rem', fontWeight: 600, color: theme.textMuted }}>

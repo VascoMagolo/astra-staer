@@ -54,6 +54,15 @@ const SCOPE_OPTIONS: Array<{ id: TrafficScope; label: string }> = [
 
 const EMERGENCY_SQUAWKS = new Set(['7700', '7600', '7500']);
 
+const QUICK_HUBS: Array<{ code: string; name: string; lat: number; lon: number; zoom: number }> = [
+  { code: 'LPPR', name: 'Porto (Estação DEE)', lat: STATION_COORDINATES.lat, lon: STATION_COORDINATES.lon, zoom: 8 },
+  { code: 'LPPT', name: 'Lisboa', lat: 38.7742, lon: -9.1342, zoom: 8 },
+  { code: 'LEMD', name: 'Madrid', lat: 40.4719, lon: -3.5626, zoom: 7 },
+  { code: 'EGLL', name: 'Londres', lat: 51.47, lon: -0.4543, zoom: 7 },
+  { code: 'LFPG', name: 'Paris', lat: 49.0097, lon: 2.5479, zoom: 7 },
+  { code: 'KJFK', name: 'Nova Iorque', lat: 40.6413, lon: -73.7781, zoom: 7 }
+];
+
 export default function App(): JSX.Element {
   const [uiTheme, setUiTheme] = useState<UiTheme>('dark');
   const theme = THEMES[uiTheme];
@@ -78,6 +87,7 @@ export default function App(): JSX.Element {
 
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchFocused, setSearchFocused] = useState<boolean>(false);
   const [altitudeFilter, setAltitudeFilter] = useState<'all' | 'low' | 'high'>('all');
   const [isLive, setIsLive] = useState<boolean>(true);
 
@@ -105,6 +115,8 @@ export default function App(): JSX.Element {
   } | null>(null);
 
   const metaCacheRef = useRef<Record<string, AircraftMetadata>>({});
+  const reqSeqRef = useRef<number>(0);
+  const aircraftGeoCacheRef = useRef<Map<string, { ac: AircraftTelemetry; ts: number }>>(new Map());
 
   const hydrateAircraftList = useCallback((list: AircraftTelemetry[]) => {
     return list.map((ac) => {
@@ -121,10 +133,20 @@ export default function App(): JSX.Element {
     });
   }, []);
 
-  // 1. Polling ao Vivo (pausa automaticamente durante Replay)
+  // Limpa o cache geográfico ao trocar de modo de cobertura ou filtro de altitude
+  useEffect(() => {
+    aircraftGeoCacheRef.current.clear();
+  }, [scope, altitudeFilter]);
+
+  const zoomBucket = viewport.zoom < 5 ? 3 : viewport.zoom;
+  const latBucket = Math.round(viewport.lat / 2) * 2;
+  const lonBucket = Math.round(viewport.lon / 2) * 2;
+
+  // 1. Polling ao Vivo (com AbortController + Merge Geográfico para evitar "saltos" ao dar zoom/pan)
   useEffect(() => {
     if (replayFrames) return;
     let isMounted = true;
+    let activeController: AbortController | null = null;
 
     const buildFilters = (overrideScope?: TrafficScope): FilterParams => {
       const filters: FilterParams = {
@@ -143,17 +165,49 @@ export default function App(): JSX.Element {
       return filters;
     };
 
-    const fetchTelemetry = async (overrideScope?: TrafficScope) => {
-      try {
-        const res = await staerApi.getLiveTraffic(buildFilters(overrideScope));
-        if (isMounted) {
-          const list = Array.isArray(res?.aircraft) ? res.aircraft : [];
-          setAircraft(hydrateAircraftList(list));
-          setTotalGlobal(typeof res?.total_global === 'number' ? res.total_global : list.length);
-          setIsLive(true);
+    const mergeIntoGeoCache = (incoming: AircraftTelemetry[], currentScope: TrafficScope): AircraftTelemetry[] => {
+      const hydrated = hydrateAircraftList(incoming);
+      if (currentScope === 'dee') return hydrated;
+      const now = Date.now();
+      const cache = aircraftGeoCacheRef.current;
+      for (const ac of hydrated) {
+        if (!ac || !ac.hex) continue;
+        cache.set(ac.hex, { ac, ts: now });
+      }
+      for (const [hex, entry] of cache.entries()) {
+        if (now - entry.ts > 35000) {
+          cache.delete(hex);
         }
-      } catch {
-        if (isMounted) setIsLive(false);
+      }
+      return Array.from(cache.values()).map((entry) => entry.ac);
+    };
+
+    const fetchTelemetry = async (overrideScope?: TrafficScope) => {
+      const targetScope = overrideScope || scope;
+      const seq = ++reqSeqRef.current;
+      if (activeController) {
+        try {
+          activeController.abort();
+        } catch {}
+      }
+      const controller = new AbortController();
+      activeController = controller;
+
+      try {
+        const res = await staerApi.getLiveTraffic(buildFilters(targetScope), controller.signal);
+        if (!isMounted || seq !== reqSeqRef.current) return;
+        const list = Array.isArray(res?.aircraft) ? res.aircraft : [];
+        const merged = mergeIntoGeoCache(list, targetScope);
+        setAircraft(merged);
+        setTotalGlobal(
+          typeof res?.total_global === 'number'
+            ? Math.max(res.total_global, merged.length)
+            : merged.length
+        );
+        setIsLive(true);
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || !isMounted) return;
+        setIsLive(false);
       }
     };
 
@@ -170,8 +224,13 @@ export default function App(): JSX.Element {
     return () => {
       isMounted = false;
       clearInterval(interval);
+      if (activeController) {
+        try {
+          activeController.abort();
+        } catch {}
+      }
     };
-  }, [replayFrames, altitudeFilter, scope, viewport.zoom, Math.round(viewport.lat), Math.round(viewport.lon), hydrateAircraftList]);
+  }, [replayFrames, altitudeFilter, scope, zoomBucket, latBucket, lonBucket, hydrateAircraftList]);
 
   // 2. Temporizador do Replay Player
   useEffect(() => {
@@ -413,47 +472,156 @@ export default function App(): JSX.Element {
           </div>
         </div>
 
-        {/* Centro: Barra de Pesquisa estilo YouTube / Gmail */}
-        <div
-          style={{
-            flex: 1,
-            maxWidth: 500,
-            display: 'flex',
-            alignItems: 'center',
-            backgroundColor: theme.bgInput,
-            border: `1px solid ${theme.border}`,
-            borderRadius: 9999,
-            height: 38,
-            padding: '0 14px',
-            gap: 8
-          }}
-        >
-          <Search size={16} color={theme.textMuted} />
-          <input
-            id="staer-search-input"
-            name="search"
-            aria-label="Pesquisar voo, modelo, matrícula ou squawk"
-            type="text"
-            placeholder="Pesquisar voo, modelo (B738, A320), matrícula ou squawk..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+        {/* Centro: Barra de Pesquisa estilo YouTube / Gmail + Autocomplete */}
+        <div style={{ position: 'relative', flex: 1, maxWidth: 500 }}>
+          <div
             style={{
-              flex: 1,
-              border: 'none',
-              backgroundColor: 'transparent',
-              color: theme.textPrimary,
-              fontSize: '0.86rem',
-              outline: 'none'
+              display: 'flex',
+              alignItems: 'center',
+              backgroundColor: theme.bgInput,
+              border: `1px solid ${searchFocused ? theme.accent : theme.border}`,
+              borderRadius: 9999,
+              height: 38,
+              padding: '0 14px',
+              gap: 8
             }}
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              aria-label="Limpar pesquisa"
-              style={{ border: 'none', background: 'transparent', color: theme.textMuted, cursor: 'pointer', display: 'flex' }}
+          >
+            <Search size={16} color={theme.textMuted} />
+            <input
+              id="staer-search-input"
+              name="search"
+              aria-label="Pesquisar voo, modelo, matrícula ou squawk"
+              type="text"
+              placeholder="Pesquisar voo, modelo (B738, A320), matrícula ou squawk..."
+              value={searchQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchFocused(true);
+              }}
+              style={{
+                flex: 1,
+                border: 'none',
+                backgroundColor: 'transparent',
+                color: theme.textPrimary,
+                fontSize: '0.86rem',
+                outline: 'none'
+              }}
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery('')}
+                aria-label="Limpar pesquisa"
+                style={{ border: 'none', background: 'transparent', color: theme.textMuted, cursor: 'pointer', display: 'flex' }}
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+
+          {searchFocused && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 44,
+                left: 0,
+                right: 0,
+                backgroundColor: theme.bgSurface,
+                border: `1px solid ${theme.border}`,
+                borderRadius: 12,
+                boxShadow: '0 10px 28px rgba(0,0,0,0.35)',
+                zIndex: 2000,
+                overflow: 'hidden'
+              }}
             >
-              <X size={15} />
-            </button>
+              {searchQuery.trim() ? (
+                filteredAircraft.length > 0 ? (
+                  <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+                    {filteredAircraft.slice(0, 6).map((ac) => (
+                      <button
+                        key={ac.hex}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setActiveView('radar');
+                          setSelectedHex(ac.hex);
+                          setSearchFocused(false);
+                          if (typeof ac.lat === 'number' && typeof ac.lon === 'number') {
+                            setFlyToCommand({ lat: ac.lat, lon: ac.lon, zoom: 8, ts: Date.now() });
+                          }
+                        }}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '9px 14px',
+                          border: 'none',
+                          borderBottom: `1px solid ${theme.border}`,
+                          backgroundColor: 'transparent',
+                          color: theme.textPrimary,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          fontSize: '0.8rem'
+                        }}
+                      >
+                        <div>
+                          <strong>{ac.callsign || ac.hex.toUpperCase()}</strong>
+                          {ac.type_code && (
+                            <span style={{ marginLeft: 6, color: theme.accent, fontFamily: 'monospace', fontSize: '0.72rem' }}>
+                              {ac.type_code}
+                            </span>
+                          )}
+                          {ac.registration && (
+                            <span style={{ marginLeft: 6, color: theme.textSecondary, fontSize: '0.72rem' }}>
+                              ({ac.registration})
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ color: theme.textMuted, fontSize: '0.72rem', fontVariantNumeric: 'tabular-nums' }}>
+                          {typeof ac.altitude === 'number' ? `${ac.altitude.toLocaleString()} ft` : 'Solo'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ padding: '12px 14px', fontSize: '0.78rem', color: theme.textMuted }}>
+                    Nenhuma aeronave encontrada para "{searchQuery}"
+                  </div>
+                )
+              ) : (
+                <div style={{ padding: 10 }}>
+                  <div style={{ fontSize: '0.7rem', fontWeight: 600, color: theme.textMuted, padding: '2px 6px 6px' }}>
+                    Saltar para Aeroporto / Hub
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {QUICK_HUBS.map((hub) => (
+                      <button
+                        key={hub.code}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setActiveView('radar');
+                          setSearchFocused(false);
+                          setFlyToCommand({ lat: hub.lat, lon: hub.lon, zoom: hub.zoom, ts: Date.now() });
+                        }}
+                        style={{
+                          border: `1px solid ${theme.border}`,
+                          backgroundColor: theme.bgElevated,
+                          color: theme.textPrimary,
+                          borderRadius: 9999,
+                          padding: '5px 10px',
+                          fontSize: '0.74rem',
+                          fontWeight: 500,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <strong style={{ color: theme.accent }}>{hub.code}</strong> · {hub.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
