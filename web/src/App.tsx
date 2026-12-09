@@ -18,7 +18,8 @@ import {
   Radar,
   Ruler,
   Volume2,
-  VolumeX
+  VolumeX,
+  Compass
 } from 'lucide-react';
 import {
   AircraftTelemetry,
@@ -42,6 +43,7 @@ import ReplayView from './components/ReplayView';
 import { THEMES, UiTheme } from './theme';
 
 const ThreeRadarScope = lazy(() => import('./components/ThreeRadarScope'));
+const FlightSim3DView = lazy(() => import('./components/FlightSim3DView'));
 
 const WEATHER_OPTIONS: Array<{ id: WeatherLayerMode; label: string }> = [
   { id: 'none', label: 'Limpo' },
@@ -591,6 +593,7 @@ export default function App(): JSX.Element {
 
   const navItems: Array<{ id: ActiveView; label: string; icon: JSX.Element }> = [
     { id: 'radar', label: 'Mapa Radar', icon: <MapIcon size={20} /> },
+    { id: 'sim3d', label: 'Simulação 3D', icon: <Compass size={20} /> },
     { id: 'radar3d', label: 'Radar 3D', icon: <Box size={20} /> },
     { id: 'flights', label: 'Lista de Voos', icon: <List size={20} /> },
     { id: 'rf', label: 'Análise RF', icon: <Radio size={20} /> },
@@ -1446,6 +1449,7 @@ export default function App(): JSX.Element {
                     onToggleFollow={() => setFollowSelected((f) => !f)}
                     onClose={() => setSelectedHex(null)}
                     onFocusRoute={handleFocusRoute}
+                    onOpenSim3D={() => setActiveView('sim3d')}
                   />
                 )}
 
@@ -1607,6 +1611,28 @@ export default function App(): JSX.Element {
             </>
           )}
 
+          {activeView === 'sim3d' && (
+            <div style={{ flex: 1, position: 'relative' }}>
+              <Suspense
+                fallback={
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: theme.textSecondary }}>
+                    A carregar Simulação de Voo 3D (Satélite + Relevo)...
+                  </div>
+                }
+              >
+                <FlightSim3DView
+                  aircraft={activeSourceList}
+                  selectedHex={selectedHex}
+                  selectedDetails={selectedDetails}
+                  theme={theme}
+                  uiTheme={uiTheme}
+                  onSelectAircraft={(hex) => setSelectedHex(hex)}
+                  onBackToMap={() => setActiveView('radar')}
+                />
+              </Suspense>
+            </div>
+          )}
+
           {activeView === 'radar3d' && (
             <div style={{ flex: 1, position: 'relative' }}>
               <Suspense
@@ -1634,6 +1660,7 @@ export default function App(): JSX.Element {
                   userLocation={userLocation}
                   onToggleFollow={() => {}}
                   onClose={() => setSelectedHex(null)}
+                  onOpenSim3D={() => setActiveView('sim3d')}
                 />
               )}
             </div>

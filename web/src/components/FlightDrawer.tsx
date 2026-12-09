@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, Crosshair, Route as RouteIcon, Navigation, CloudSun, Radio, Download } from 'lucide-react';
+import { X, Crosshair, Route as RouteIcon, Navigation, CloudSun, Radio, Download, Compass } from 'lucide-react';
 import { AircraftTelemetry, AircraftEnrichedDetails, WeatherReport } from '../../../shared/types';
 import { staerApi } from '../../../shared/api';
 import { haversineDistanceKm, kmToNauticalMiles, calculateAzimuthDeg } from '../../../shared/radioMath';
@@ -16,6 +16,7 @@ interface Props {
   onToggleFollow: () => void;
   onClose: () => void;
   onFocusRoute?: () => void;
+  onOpenSim3D?: () => void;
 }
 
 export default function FlightDrawer({
@@ -28,7 +29,8 @@ export default function FlightDrawer({
   userLocation,
   onToggleFollow,
   onClose,
-  onFocusRoute
+  onFocusRoute,
+  onOpenSim3D
 }: Props): JSX.Element {
   const [imgFailed, setImgFailed] = useState(false);
   const [metarMap, setMetarMap] = useState<Record<string, WeatherReport>>({});
@@ -417,6 +419,30 @@ export default function FlightDrawer({
               >
                 <RouteIcon size={14} />
                 Ver Rota Toda
+              </button>
+            )}
+
+            {onOpenSim3D && (
+              <button
+                onClick={onOpenSim3D}
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  border: 'none',
+                  backgroundColor: theme.accent,
+                  color: theme.accentText,
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <Compass size={14} />
+                Simulação 3D
               </button>
             )}
           </div>

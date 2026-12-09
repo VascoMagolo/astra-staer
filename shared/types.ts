@@ -5,7 +5,7 @@
 
 export type TrafficScope = 'global' | 'region' | 'dee';
 export type WeatherLayerMode = 'none' | 'wind' | 'temperature' | 'humidity' | 'rain';
-export type ActiveView = 'radar' | 'radar3d' | 'flights' | 'rf' | 'replay';
+export type ActiveView = 'radar' | 'sim3d' | 'radar3d' | 'flights' | 'rf' | 'replay';
 
 export interface ReceiverStation {
   id: string;
