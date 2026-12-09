@@ -159,7 +159,7 @@ export default function FlightDrawer({
         top: 12,
         left: 12,
         bottom: 12,
-        width: 368,
+        width: 'min(368px, calc(100% - 24px))',
         zIndex: 1000,
         backgroundColor: theme.bgSurface,
         border: `1px solid ${theme.border}`,

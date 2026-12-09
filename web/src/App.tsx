@@ -185,6 +185,7 @@ export default function App(): JSX.Element {
   const reqSeqRef = useRef<number>(0);
   const aircraftGeoCacheRef = useRef<Map<string, { ac: AircraftTelemetry; ts: number }>>(new Map());
   const rfSampleCacheRef = useRef<Map<string, { ac: AircraftTelemetry; ts: number }>>(new Map());
+  const lastRfPersistRef = useRef<number>(0);
   const alertedHexesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -306,9 +307,12 @@ export default function App(): JSX.Element {
           }
           const entries = Array.from(rfSampleCacheRef.current.values());
           setRfHistorySamples(entries.map((e) => e.ac));
-          try {
-            localStorage.setItem(RF_STORAGE_KEY, JSON.stringify(entries));
-          } catch {}
+          if (nowTs - lastRfPersistRef.current >= 15000) {
+            lastRfPersistRef.current = nowTs;
+            try {
+              localStorage.setItem(RF_STORAGE_KEY, JSON.stringify(entries));
+            } catch {}
+          }
         }
         setTotalGlobal(
           typeof res?.total_global === 'number'
@@ -612,18 +616,19 @@ export default function App(): JSX.Element {
         overflow: 'hidden'
       }}
     >
-      {/* BARRA DE TOPO ESTILO YOUTUBE / GMAIL (SÓLIDA, FAMILIAR E LIMPA) */}
+      {/* BARRA DE TOPO ESTILO YOUTUBE / GMAIL (RESPONSIVA DESKTOP + MOBILE) */}
       <header
         style={{
-          height: 56,
+          minHeight: 54,
           flexShrink: 0,
           backgroundColor: theme.bgSurface,
           borderBottom: `1px solid ${theme.border}`,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 14px',
-          gap: 12,
+          flexWrap: 'wrap',
+          padding: '6px 12px',
+          gap: 8,
           zIndex: 1100
         }}
       >
@@ -671,7 +676,7 @@ export default function App(): JSX.Element {
         </div>
 
         {/* Centro: Barra de Pesquisa estilo YouTube / Gmail + Autocomplete */}
-        <div style={{ position: 'relative', flex: 1, maxWidth: 500 }}>
+        <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: 500 }}>
           <div
             style={{
               display: 'flex',

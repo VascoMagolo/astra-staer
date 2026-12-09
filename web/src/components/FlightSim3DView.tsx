@@ -4,10 +4,11 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 // @ts-ignore
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import * as THREE from 'three';
-import { ArrowLeft, Compass, Eye, Globe, Layers, Plane } from 'lucide-react';
+import { ArrowLeft, Compass, Eye, Globe, Layers, Plane, ZoomIn, ZoomOut } from 'lucide-react';
 import { AircraftEnrichedDetails, AircraftTelemetry } from '../../../shared/types';
 import { buildGreatCircleArc } from '../../../shared/radioMath';
 import { ThemeTokens, UiTheme } from '../theme';
+import { buildDetailedAircraftMesh, resolveAirframeFamily, resolveAirlineLivery } from './aircraft3dModels';
 
 interface Props {
   aircraft: AircraftTelemetry[];
@@ -47,80 +48,10 @@ const SATELLITE_STYLE: maplibregl.StyleSpecification = {
   ]
 };
 
-function buildJetModel(): THREE.Group {
-  const jet = new THREE.Group();
-
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.25, roughness: 0.35 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: 0x1a73e8, metalness: 0.2, roughness: 0.4 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.3 });
-  const wingMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.3, roughness: 0.4 });
-
-  // Fuselagem alinhada ao longo do eixo +Y (Norte em coordenadas locais MapLibre)
-  const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.05, 13, 16), whiteMat);
-  jet.add(fuselage);
-
-  // Nariz cónico (+Y)
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(1.1, 3.6, 16), whiteMat);
-  nose.position.set(0, 8.3, 0);
-  jet.add(nose);
-
-  // Vidro do cockpit
-  const cockpit = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.4, 0.85), darkMat);
-  cockpit.position.set(0, 7.2, 0.72);
-  jet.add(cockpit);
-
-  // Cone de cauda (-Y)
-  const tailCone = new THREE.Mesh(new THREE.ConeGeometry(1.05, 3.4, 16), whiteMat);
-  tailCone.rotation.z = Math.PI;
-  tailCone.position.set(0, -8.2, 0.15);
-  jet.add(tailCone);
-
-  // Asas principais em flecha (eixo X)
-  const leftWing = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.5, 0.28), wingMat);
-  leftWing.position.set(-4.3, 0.2, -0.1);
-  leftWing.rotation.z = 0.28;
-  jet.add(leftWing);
-
-  const rightWing = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.5, 0.28), wingMat);
-  rightWing.position.set(4.3, 0.2, -0.1);
-  rightWing.rotation.z = -0.28;
-  jet.add(rightWing);
-
-  // Motores sob as asas
-  [-3.1, 3.1].forEach((xPos) => {
-    const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.48, 2.5, 12), darkMat);
-    engine.position.set(xPos, 0.6, -0.65);
-    jet.add(engine);
-  });
-
-  // Estabilizador horizontal
-  const hStab = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.35, 0.2), wingMat);
-  hStab.position.set(0, -7.2, 0.35);
-  jet.add(hStab);
-
-  // Estabilizador vertical (eixo +Z = altitude)
-  const vStab = new THREE.Mesh(new THREE.BoxGeometry(0.26, 2.3, 3.1), accentMat);
-  vStab.position.set(0, -7.1, 1.8);
-  vStab.rotation.x = -0.24;
-  jet.add(vStab);
-
-  // Luzes de navegação (Bombordo vermelho / Estibordo verde)
-  const portLight = new THREE.Mesh(
-    new THREE.SphereGeometry(0.28, 8, 8),
-    new THREE.MeshBasicMaterial({ color: 0xff3b30 })
-  );
-  portLight.position.set(-8.2, -0.9, 0.05);
-  jet.add(portLight);
-
-  const stbdLight = new THREE.Mesh(
-    new THREE.SphereGeometry(0.28, 8, 8),
-    new THREE.MeshBasicMaterial({ color: 0x34c759 })
-  );
-  stbdLight.position.set(8.2, -0.9, 0.05);
-  jet.add(stbdLight);
-
-  return jet;
-}
+// Matrizes reutilizadas para eliminar alocações por frame a 60 FPS
+const TMP_PROJ_MAT = new THREE.Matrix4();
+const TMP_LOCAL_MAT = new THREE.Matrix4();
+const TMP_SCALE_VEC = new THREE.Vector3();
 
 export default function FlightSim3DView({
   aircraft,
@@ -136,9 +67,12 @@ export default function FlightSim3DView({
   const styleReadyRef = useRef(false);
   const lastValidAcRef = useRef<AircraftTelemetry | null>(null);
   const styleInitializedRef = useRef(false);
+  const isUserGestureRef = useRef(false);
+  const userGestureTimerRef = useRef<number | null>(null);
 
   const [cameraMode, setCameraMode] = useState<SimCameraMode>('chase');
   const [mapStyle, setMapStyle] = useState<SimMapStyle>('satellite');
+  const [simZoom, setSimZoom] = useState<number>(14.6);
   const cameraModeRef = useRef<SimCameraMode>('chase');
   cameraModeRef.current = cameraMode;
 
@@ -155,7 +89,22 @@ export default function FlightSim3DView({
   }
   const activeAc = matchedAc;
 
-  // Estado live para interpolação suave 60 FPS do modelo e da câmara
+  const airframeInfo = resolveAirframeFamily(
+    selectedDetails?.metadata?.type_code || activeAc?.type_code,
+    selectedDetails?.metadata?.model || activeAc?.model
+  );
+  const liveryInfo = resolveAirlineLivery(
+    activeAc?.callsign,
+    selectedDetails?.metadata?.operator || activeAc?.operator,
+    selectedDetails?.route?.airline_name
+  );
+
+  const activeSpecRef = useRef({
+    family: airframeInfo.family,
+    livery: liveryInfo
+  });
+  activeSpecRef.current = { family: airframeInfo.family, livery: liveryInfo };
+
   const simStateRef = useRef<{
     lat: number;
     lon: number;
@@ -218,21 +167,9 @@ export default function FlightSim3DView({
       const sFlown = map.getSource('sim-route-flown') as maplibregl.GeoJSONSource | undefined;
       const sRemain = map.getSource('sim-route-remain') as maplibregl.GeoJSONSource | undefined;
       const sTrail = map.getSource('sim-trail') as maplibregl.GeoJSONSource | undefined;
-      sFlown?.setData({
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'LineString', coordinates: flown }
-      });
-      sRemain?.setData({
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'LineString', coordinates: remain }
-      });
-      sTrail?.setData({
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'LineString', coordinates: trail }
-      });
+      sFlown?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: flown } });
+      sRemain?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: remain } });
+      sTrail?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: trail } });
     }
   }, [activeAc?.lat, activeAc?.lon, selectedDetails]);
 
@@ -259,27 +196,62 @@ export default function FlightSim3DView({
     } catch {}
 
     const initPose = getInterpolatedPose();
+    const initialZoom = initPose.altM > 5000 ? 14.2 : 15.2;
+    setSimZoom(initialZoom);
+
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: SATELLITE_STYLE,
       center: [initPose.lon, initPose.lat],
-      zoom: initPose.altM > 5000 ? 11.2 : 13.0,
-      pitch: 68,
+      zoom: initialZoom,
+      minZoom: 6,
+      maxZoom: 19,
+      pitch: 66,
       bearing: initPose.track,
       maxPitch: 85,
       antialias: true
     } as any);
     mapRef.current = map;
 
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+    const markUserGesture = (graceMs = 220) => {
+      isUserGestureRef.current = true;
+      if (userGestureTimerRef.current) window.clearTimeout(userGestureTimerRef.current);
+      userGestureTimerRef.current = window.setTimeout(() => {
+        isUserGestureRef.current = false;
+      }, graceMs);
+    };
 
-    // Cena Three.js dentro do CustomLayerInterface do MapLibre v6
+    map.on('zoomstart', () => markUserGesture(450));
+    map.on('zoomend', () => {
+      setSimZoom(Math.round(map.getZoom() * 10) / 10);
+      markUserGesture(150);
+    });
+    map.on('dragstart', () => markUserGesture(450));
+    map.on('touchstart', () => markUserGesture(450));
+
     let threeCamera: THREE.Camera;
     let threeScene: THREE.Scene;
     let threeRenderer: THREE.WebGLRenderer;
-    let jetMesh: THREE.Group;
+    let modelHolder: THREE.Group;
+    let currentBuilt: { group: THREE.Group; rotors: THREE.Object3D[]; dispose: () => void } | null = null;
+    let currentSpecKey = '';
     let dropLine: THREE.Line;
     let groundRing: THREE.Mesh;
+
+    const syncBuiltMesh = () => {
+      if (!modelHolder) return;
+      const spec = activeSpecRef.current;
+      const key = `${spec.family}:${spec.livery.id}:${spec.livery.wordmark}`;
+      if (key === currentSpecKey && currentBuilt) return;
+      currentSpecKey = key;
+
+      if (currentBuilt) {
+        modelHolder.remove(currentBuilt.group);
+        currentBuilt.dispose();
+      }
+      currentBuilt = buildDetailedAircraftMesh(spec.family, spec.livery);
+      modelHolder.add(currentBuilt.group);
+    };
 
     const custom3DLayer: maplibregl.CustomLayerInterface = {
       id: 'staer-3d-aircraft',
@@ -291,11 +263,12 @@ export default function FlightSim3DView({
 
         threeScene.add(new THREE.AmbientLight(0xffffff, 0.95));
         const sun = new THREE.DirectionalLight(0xfffbeb, 1.35);
-        sun.position.set(120, -80, 220);
+        sun.position.set(140, -90, 240);
         threeScene.add(sun);
 
-        jetMesh = buildJetModel();
-        threeScene.add(jetMesh);
+        modelHolder = new THREE.Group();
+        threeScene.add(modelHolder);
+        syncBuiltMesh();
 
         const lineGeo = new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(0, 0, 0),
@@ -303,7 +276,7 @@ export default function FlightSim3DView({
         ]);
         dropLine = new THREE.Line(
           lineGeo,
-          new THREE.LineBasicMaterial({ color: 0xfbbc04, transparent: true, opacity: 0.8 })
+          new THREE.LineBasicMaterial({ color: 0xfbbc04, transparent: true, opacity: 0.78 })
         );
         threeScene.add(dropLine);
 
@@ -321,37 +294,52 @@ export default function FlightSim3DView({
         threeRenderer.autoClear = false;
       },
       render(_gl, options) {
-        if (!threeRenderer || !threeScene || !threeCamera || !jetMesh) return;
+        if (!threeRenderer || !threeScene || !threeCamera || !modelHolder) return;
+        syncBuiltMesh();
+
         const isCockpit = cameraModeRef.current === 'cockpit';
-        jetMesh.visible = !isCockpit;
+        modelHolder.visible = !isCockpit;
         dropLine.visible = !isCockpit;
         groundRing.visible = !isCockpit;
+
+        // Roda hélices/rotores se for turboélice ou helicóptero
+        if (currentBuilt && currentBuilt.rotors.length > 0) {
+          for (const rot of currentBuilt.rotors) {
+            if (activeSpecRef.current.family === 'helicopter') {
+              rot.rotation.z += 0.25;
+            } else {
+              rot.rotation.y += 0.35;
+            }
+          }
+        }
 
         const pose = getInterpolatedPose();
         const origin = maplibregl.MercatorCoordinate.fromLngLat([pose.lon, pose.lat], pose.altM);
         const meterUnit = origin.meterInMercatorCoordinateUnits();
-        // Escala proporcional e realista face às pistas, relevo e mapa ao redor
         const currentZoom = map.getZoom();
-        const visualMetersPerModelUnit = Math.max(1.5, Math.min(20, 320 / Math.pow(2, currentZoom - 8)));
-        const modelScale = meterUnit * visualMetersPerModelUnit;
+
+        // Escala adaptativa por píxeis no ecrã: sempre legível a zoom 11 e grande em close-up zoom 15–18.5
+        const cosLat = Math.max(0.2, Math.cos((pose.lat * Math.PI) / 180));
+        const metersPerPx = (40075000 * cosLat) / (512 * Math.pow(2, currentZoom));
+        const targetScreenPx = Math.min(480, Math.max(85, 115 * Math.pow(1.42, currentZoom - 13)));
+        const visualMetersPerUnit = Math.max(1.2, (targetScreenPx / 17.5) * metersPerPx);
+        const modelScale = meterUnit * visualMetersPerUnit;
 
         const pitchAngle = Math.max(-0.26, Math.min(0.26, (pose.vertRate / 3500) * 0.22));
-        jetMesh.rotation.set(pitchAngle, 0, (-pose.track * Math.PI) / 180, 'ZYX');
+        modelHolder.rotation.set(pitchAngle, 0, (-pose.track * Math.PI) / 180, 'ZYX');
 
-        // Atualiza linha vertical até ao solo real (0 m em coordenadas locais)
-        const groundDropLocalUnits = -pose.altM / visualMetersPerModelUnit;
+        const groundDropLocalUnits = -pose.altM / visualMetersPerUnit;
         const posAttr = dropLine.geometry.getAttribute('position') as THREE.BufferAttribute;
         posAttr.setXYZ(0, 0, 0, 0);
         posAttr.setXYZ(1, 0, 0, groundDropLocalUnits);
         posAttr.needsUpdate = true;
         groundRing.position.set(0, 0, groundDropLocalUnits + 0.05);
 
-        const m = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix as any);
-        const l = new THREE.Matrix4()
-          .makeTranslation(origin.x, origin.y, origin.z)
-          .scale(new THREE.Vector3(modelScale, -modelScale, modelScale));
+        TMP_PROJ_MAT.fromArray(options.defaultProjectionData.mainMatrix as any);
+        TMP_SCALE_VEC.set(modelScale, -modelScale, modelScale);
+        TMP_LOCAL_MAT.makeTranslation(origin.x, origin.y, origin.z).scale(TMP_SCALE_VEC);
 
-        threeCamera.projectionMatrix = m.multiply(l);
+        threeCamera.projectionMatrix.copy(TMP_PROJ_MAT).multiply(TMP_LOCAL_MAT);
         threeRenderer.resetState();
         threeRenderer.render(threeScene, threeCamera);
         map.triggerRepaint();
@@ -377,22 +365,11 @@ export default function FlightSim3DView({
       try {
         (map as any).setSky?.(
           uiTheme === 'dark'
-            ? {
-                'sky-color': '#0b1220',
-                'horizon-color': '#1e293b',
-                'fog-color': '#111827',
-                'sky-horizon-blend': 0.55
-              }
-            : {
-                'sky-color': '#60a5fa',
-                'horizon-color': '#dbeafe',
-                'fog-color': '#e0f2fe',
-                'sky-horizon-blend': 0.5
-              }
+            ? { 'sky-color': '#0b1220', 'horizon-color': '#1e293b', 'fog-color': '#111827', 'sky-horizon-blend': 0.55 }
+            : { 'sky-color': '#60a5fa', 'horizon-color': '#dbeafe', 'fog-color': '#e0f2fe', 'sky-horizon-blend': 0.5 }
         );
       } catch {}
 
-      // Garante edifícios 3D visíveis se o estilo vetorial OpenFreeMap tiver layer 'building'
       try {
         const layers = map.getStyle().layers || [];
         if (layers.some((l) => l.id === 'building') && !map.getLayer('staer-3d-buildings')) {
@@ -407,7 +384,7 @@ export default function FlightSim3DView({
               'fill-extrusion-color': uiTheme === 'dark' ? '#334155' : '#cbd5e1',
               'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 14],
               'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-              'fill-extrusion-opacity': 0.8
+              'fill-extrusion-opacity': 0.82
             }
           });
         }
@@ -460,16 +437,19 @@ export default function FlightSim3DView({
     map.on('style.load', install3DLayers);
 
     let rafId = 0;
-    const tickCamera = () => {
+    let lastCamMs = 0;
+    const tickCamera = (now: number) => {
       rafId = requestAnimationFrame(tickCamera);
       const mode = cameraModeRef.current;
-      if (mode === 'orbit') return;
+      // Em Órbita Livre ou durante gesto de zoom/arraste do utilizador não sobrescreve a câmara
+      if (mode === 'orbit' || isUserGestureRef.current) return;
+      if (now - lastCamMs < 33) return;
+      lastCamMs = now;
 
       const pose = getInterpolatedPose();
       let targetLon = pose.lon;
       let targetLat = pose.lat;
-      let pitch = 68;
-      let zoom = pose.altM > 6500 ? 11.1 : pose.altM > 2000 ? 12.1 : 13.4;
+      let pitch = 66;
 
       if (mode === 'cockpit') {
         const rad = (pose.track * Math.PI) / 180;
@@ -477,16 +457,15 @@ export default function FlightSim3DView({
         targetLat += (aheadKm / 111.32) * Math.cos(rad);
         targetLon += (aheadKm / (111.32 * Math.max(0.2, Math.cos((pose.lat * Math.PI) / 180)))) * Math.sin(rad);
         pitch = 80;
-        zoom = pose.altM > 6500 ? 11.6 : 13.8;
       }
 
+      // Nota: NÃO passa 'zoom' ao jumpTo para permitir zoom livre (roda do rato / pinch mobile / + e -)
       try {
         map.jumpTo({
           center: [targetLon, targetLat],
           elevation: pose.altM,
           bearing: pose.track,
-          pitch,
-          zoom
+          pitch
         });
       } catch {}
     };
@@ -494,7 +473,9 @@ export default function FlightSim3DView({
 
     return () => {
       cancelAnimationFrame(rafId);
+      if (userGestureTimerRef.current) window.clearTimeout(userGestureTimerRef.current);
       styleReadyRef.current = false;
+      if (currentBuilt) currentBuilt.dispose();
       try {
         map.remove();
       } catch {}
@@ -502,7 +483,6 @@ export default function FlightSim3DView({
     };
   }, []);
 
-  // Alterna entre Satélite 3D (Esri) e Mapa Urbano 3D (OpenFreeMap Liberty)
   useEffect(() => {
     if (!styleInitializedRef.current) {
       styleInitializedRef.current = true;
@@ -514,6 +494,19 @@ export default function FlightSim3DView({
     map.setStyle(mapStyle === 'satellite' ? SATELLITE_STYLE : 'https://tiles.openfreemap.org/styles/liberty');
   }, [mapStyle]);
 
+  const handleAdjustZoom = (delta: number) => {
+    const map = mapRef.current;
+    if (!map) return;
+    const next = Math.max(6, Math.min(18.8, map.getZoom() + delta));
+    setSimZoom(Math.round(next * 10) / 10);
+    isUserGestureRef.current = true;
+    if (userGestureTimerRef.current) window.clearTimeout(userGestureTimerRef.current);
+    map.easeTo({ zoom: next, duration: 240 });
+    userGestureTimerRef.current = window.setTimeout(() => {
+      isUserGestureRef.current = false;
+    }, 280);
+  };
+
   const flightChoices = aircraft
     .filter((a) => typeof a.lat === 'number' && typeof a.lon === 'number')
     .sort((a, b) => (b.source === 'rx_dee' ? 1 : 0) - (a.source === 'rx_dee' ? 1 : 0) || (b.altitude ?? 0) - (a.altitude ?? 0))
@@ -524,46 +517,47 @@ export default function FlightSim3DView({
   const altFt = typeof activeAc?.altitude === 'number' ? activeAc.altitude : null;
   const altM = altFt !== null ? Math.round(altFt * 0.3048) : null;
   const spdKt = typeof activeAc?.speed === 'number' ? activeAc.speed : null;
+  const photoUrl = selectedDetails?.photo?.image_url || null;
 
   return (
     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', backgroundColor: '#0b1220' }}>
       <div ref={containerRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
 
-      {/* BARRA SUPERIOR DO SIMULADOR 3D */}
+      {/* BARRA SUPERIOR RESPONSIVA (DESKTOP + MOBILE) */}
       <div
         style={{
           position: 'absolute',
-          top: 12,
-          left: 12,
-          right: 12,
+          top: 10,
+          left: 10,
+          right: 10,
           zIndex: 20,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: 8,
+          gap: 6,
           pointerEvents: 'none'
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, pointerEvents: 'auto', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, pointerEvents: 'auto', flexWrap: 'wrap', maxWidth: '100%' }}>
           <button
             onClick={onBackToMap}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 6,
-              padding: '7px 12px',
+              gap: 5,
+              padding: '6px 10px',
               borderRadius: 8,
               border: `1px solid ${theme.border}`,
               backgroundColor: theme.bgSurface,
               color: theme.textPrimary,
-              fontSize: '0.78rem',
+              fontSize: '0.75rem',
               fontWeight: 600,
               cursor: 'pointer',
               boxShadow: theme.shadow
             }}
           >
-            <ArrowLeft size={14} /> Voltar ao Mapa
+            <ArrowLeft size={14} /> Mapa
           </button>
 
           <select
@@ -573,14 +567,15 @@ export default function FlightSim3DView({
             value={activeAc?.hex || ''}
             onChange={(e) => e.target.value && onSelectAircraft(e.target.value)}
             style={{
-              padding: '7px 10px',
+              padding: '6px 8px',
               borderRadius: 8,
               border: `1px solid ${theme.border}`,
               backgroundColor: theme.bgSurface,
               color: theme.textPrimary,
-              fontSize: '0.78rem',
+              fontSize: '0.75rem',
               fontWeight: 600,
               boxShadow: theme.shadow,
+              maxWidth: 'calc(100vw - 115px)',
               cursor: 'pointer'
             }}
           >
@@ -600,16 +595,16 @@ export default function FlightSim3DView({
               backgroundColor: theme.bgSurface,
               border: `1px solid ${theme.border}`,
               borderRadius: 8,
-              padding: 3,
-              gap: 3,
+              padding: 2,
+              gap: 2,
               boxShadow: theme.shadow
             }}
           >
             {(
               [
-                { id: 'chase', label: 'Perseguição', icon: <Plane size={13} /> },
-                { id: 'cockpit', label: 'Cockpit', icon: <Eye size={13} /> },
-                { id: 'orbit', label: 'Órbita Livre', icon: <Compass size={13} /> }
+                { id: 'chase', label: 'Perseguição', icon: <Plane size={12} /> },
+                { id: 'cockpit', label: 'Cockpit', icon: <Eye size={12} /> },
+                { id: 'orbit', label: 'Órbita', icon: <Compass size={12} /> }
               ] as Array<{ id: SimCameraMode; label: string; icon: JSX.Element }>
             ).map((m) => (
               <button
@@ -618,11 +613,11 @@ export default function FlightSim3DView({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 5,
+                  gap: 4,
                   border: 'none',
                   borderRadius: 6,
-                  padding: '5px 10px',
-                  fontSize: '0.74rem',
+                  padding: '5px 8px',
+                  fontSize: '0.72rem',
                   fontWeight: cameraMode === m.id ? 700 : 500,
                   backgroundColor: cameraMode === m.id ? theme.accentSoft : 'transparent',
                   color: cameraMode === m.id ? theme.accent : theme.textSecondary,
@@ -639,96 +634,176 @@ export default function FlightSim3DView({
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 6,
-              padding: '7px 12px',
+              gap: 5,
+              padding: '6px 10px',
               borderRadius: 8,
               border: `1px solid ${theme.border}`,
               backgroundColor: theme.bgSurface,
               color: theme.textPrimary,
-              fontSize: '0.75rem',
+              fontSize: '0.72rem',
               fontWeight: 600,
               cursor: 'pointer',
               boxShadow: theme.shadow
             }}
           >
-            {mapStyle === 'satellite' ? <Globe size={14} color={theme.accent} /> : <Layers size={14} color={theme.accent} />}
-            {mapStyle === 'satellite' ? 'Satélite 3D (Esri)' : 'Edifícios 3D (Mapa)'}
+            {mapStyle === 'satellite' ? <Globe size={13} color={theme.accent} /> : <Layers size={13} color={theme.accent} />}
+            {mapStyle === 'satellite' ? 'Satélite 3D' : 'Edifícios 3D'}
           </button>
+
+          {/* CONTROLOS DIRETOS DE ZOOM CLOSE-UP (PARA PC E TOUCH MOBILE) */}
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              backgroundColor: theme.bgSurface,
+              border: `1px solid ${theme.border}`,
+              borderRadius: 8,
+              padding: 2,
+              gap: 2,
+              boxShadow: theme.shadow
+            }}
+          >
+            <button
+              onClick={() => handleAdjustZoom(-1)}
+              aria-label="Afastar zoom 3D"
+              style={{
+                width: 28,
+                height: 26,
+                border: 'none',
+                borderRadius: 6,
+                backgroundColor: 'transparent',
+                color: theme.textPrimary,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer'
+              }}
+            >
+              <ZoomOut size={14} />
+            </button>
+            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: theme.textSecondary, padding: '0 4px', fontVariantNumeric: 'tabular-nums' }}>
+              z{simZoom.toFixed(1)}
+            </span>
+            <button
+              onClick={() => handleAdjustZoom(1)}
+              aria-label="Aproximar zoom 3D"
+              style={{
+                width: 28,
+                height: 26,
+                border: 'none',
+                borderRadius: 6,
+                backgroundColor: 'transparent',
+                color: theme.accent,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer'
+              }}
+            >
+              <ZoomIn size={14} />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* INSTRUMENTOS DE SIMULAÇÃO INFERIORES (COM FOLGA SEGURA PARA NÃO CORTAR) */}
+      {/* INSTRUMENTOS DE SIMULAÇÃO + MODELO/FOTO REAL (RESPONSIVO PARA MOBILE E DESKTOP) */}
       {activeAc && (
         <div
           style={{
             position: 'absolute',
-            bottom: 20,
-            left: 14,
-            right: 60,
-            maxWidth: 740,
+            bottom: 12,
+            left: 10,
+            right: 10,
+            maxWidth: 820,
             margin: '0 auto',
             zIndex: 20,
             backgroundColor: theme.bgSurface,
             border: `1px solid ${theme.border}`,
             borderRadius: 12,
-            padding: '10px 14px',
+            padding: '10px 12px',
             boxShadow: theme.shadow,
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
-            gap: 8
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            flexWrap: 'wrap'
           }}
         >
-          <div>
-            <div style={{ fontSize: '0.68rem', color: theme.textMuted, fontWeight: 600 }}>Aeronave / Rota</div>
-            <div style={{ fontSize: '0.96rem', fontWeight: 700, color: theme.textPrimary }}>
-              {activeAc.callsign || activeAc.hex.toUpperCase()}
-              {activeAc.type_code ? ` · ${activeAc.type_code}` : ''}
-            </div>
-            <div style={{ fontSize: '0.72rem', color: theme.accent, fontWeight: 600 }}>
-              {origCode && destCode ? `${origCode} → ${destCode}` : activeAc.registration || activeAc.hex.toUpperCase()}
-            </div>
-          </div>
-
-          <div>
-            <div style={{ fontSize: '0.68rem', color: theme.textMuted, fontWeight: 600 }}>Altitude Real</div>
-            <div style={{ fontSize: '0.96rem', fontWeight: 700, color: theme.textPrimary, fontVariantNumeric: 'tabular-nums' }}>
-              {altFt !== null ? `${altFt.toLocaleString()} ft` : '—'}
-            </div>
-            <div style={{ fontSize: '0.7rem', color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
-              {altM !== null ? `${altM.toLocaleString()} m` : '—'}
-            </div>
-          </div>
-
-          <div>
-            <div style={{ fontSize: '0.68rem', color: theme.textMuted, fontWeight: 600 }}>Velocidade / Rumo</div>
-            <div style={{ fontSize: '0.96rem', fontWeight: 700, color: theme.textPrimary, fontVariantNumeric: 'tabular-nums' }}>
-              {spdKt !== null ? `${spdKt} kt` : '—'}
-            </div>
-            <div style={{ fontSize: '0.7rem', color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
-              {spdKt !== null ? `${Math.round(spdKt * 1.852)} km/h` : '—'} ·{' '}
-              {typeof activeAc.track === 'number' ? `${activeAc.track}°` : '—'}
-            </div>
-          </div>
-
-          <div>
-            <div style={{ fontSize: '0.68rem', color: theme.textMuted, fontWeight: 600 }}>Vertical / Ligação</div>
-            <div
+          {photoUrl && (
+            <img
+              src={photoUrl}
+              alt={activeAc.callsign || activeAc.hex}
               style={{
-                fontSize: '0.92rem',
-                fontWeight: 700,
-                color:
-                  typeof activeAc.vert_rate === 'number' && activeAc.vert_rate > 250
-                    ? theme.success
-                    : typeof activeAc.vert_rate === 'number' && activeAc.vert_rate < -250
-                    ? theme.warning
-                    : theme.accent,
-                fontVariantNumeric: 'tabular-nums'
+                width: 78,
+                height: 48,
+                objectFit: 'cover',
+                borderRadius: 8,
+                border: `1px solid ${theme.border}`,
+                flexShrink: 0
               }}
-            >
-              {typeof activeAc.vert_rate === 'number' ? `${activeAc.vert_rate > 0 ? '+' : ''}${activeAc.vert_rate} fpm` : 'Nivelado'}
+            />
+          )}
+
+          <div
+            style={{
+              flex: 1,
+              minWidth: 220,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))',
+              gap: 8
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.66rem', color: theme.textMuted, fontWeight: 600 }}>Aeronave · Pintura 3D</div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 700, color: theme.textPrimary }}>
+                {activeAc.callsign || activeAc.hex.toUpperCase()}
+                {activeAc.type_code ? ` · ${activeAc.type_code}` : ''}
+              </div>
+              <div style={{ fontSize: '0.68rem', color: theme.accent, fontWeight: 600 }}>
+                {liveryInfo.label} · {origCode && destCode ? `${origCode} → ${destCode}` : airframeInfo.label}
+              </div>
             </div>
-            <div style={{ fontSize: '0.7rem', color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
-              {activeAc.distance_km ? `DEE ${activeAc.distance_km.toFixed(1)} km (${activeAc.rssi} dB)` : activeAc.source?.toUpperCase() || 'LIVE'}
+
+            <div>
+              <div style={{ fontSize: '0.66rem', color: theme.textMuted, fontWeight: 600 }}>Altitude Real</div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 700, color: theme.textPrimary, fontVariantNumeric: 'tabular-nums' }}>
+                {altFt !== null ? `${altFt.toLocaleString()} ft` : '—'}
+              </div>
+              <div style={{ fontSize: '0.68rem', color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                {altM !== null ? `${altM.toLocaleString()} m` : '—'}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: '0.66rem', color: theme.textMuted, fontWeight: 600 }}>Velocidade / Rumo</div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 700, color: theme.textPrimary, fontVariantNumeric: 'tabular-nums' }}>
+                {spdKt !== null ? `${spdKt} kt` : '—'}
+              </div>
+              <div style={{ fontSize: '0.68rem', color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                {spdKt !== null ? `${Math.round(spdKt * 1.852)} km/h` : '—'} ·{' '}
+                {typeof activeAc.track === 'number' ? `${activeAc.track}°` : '—'}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: '0.66rem', color: theme.textMuted, fontWeight: 600 }}>Vertical / Ligação</div>
+              <div
+                style={{
+                  fontSize: '0.86rem',
+                  fontWeight: 700,
+                  color:
+                    typeof activeAc.vert_rate === 'number' && activeAc.vert_rate > 250
+                      ? theme.success
+                      : typeof activeAc.vert_rate === 'number' && activeAc.vert_rate < -250
+                      ? theme.warning
+                      : theme.accent,
+                  fontVariantNumeric: 'tabular-nums'
+                }}
+              >
+                {typeof activeAc.vert_rate === 'number' ? `${activeAc.vert_rate > 0 ? '+' : ''}${activeAc.vert_rate} fpm` : 'Nivelado'}
+              </div>
+              <div style={{ fontSize: '0.68rem', color: theme.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                {activeAc.distance_km ? `DEE ${activeAc.distance_km.toFixed(1)} km` : activeAc.source?.toUpperCase() || 'LIVE'}
+              </div>
             </div>
           </div>
         </div>
