@@ -7,7 +7,7 @@ import {
   WeatherGridResponse,
   WeatherLayerMode
 } from '../../../shared/types';
-import { STATION_COORDINATES, buildGreatCircleArc } from '../../../shared/radioMath';
+import { STATION_COORDINATES, buildGreatCircleArc, haversineDistanceKm } from '../../../shared/radioMath';
 import { WeatherCanvasController } from './WeatherOverlay';
 import { UiTheme } from '../theme';
 
@@ -558,9 +558,14 @@ export default function FlightRadarMap({
     if (!compareDee) return;
     let maxKm = 0;
     for (const ac of aircraft) {
-      if (ac.source === 'rx_dee' && typeof ac.distance_km === 'number' && ac.distance_km > maxKm) {
-        maxKm = ac.distance_km;
-      }
+      if (ac.source !== 'rx_dee') continue;
+      const distKm =
+        typeof ac.distance_km === 'number'
+          ? ac.distance_km
+          : typeof ac.lat === 'number' && typeof ac.lon === 'number'
+          ? haversineDistanceKm(STATION_COORDINATES.lat, STATION_COORDINATES.lon, ac.lat, ac.lon)
+          : 0;
+      if (distKm > maxKm) maxKm = distKm;
     }
     if (maxKm > 1) {
       deeRangeCircleRef.current = L.circle([STATION_COORDINATES.lat, STATION_COORDINATES.lon], {
