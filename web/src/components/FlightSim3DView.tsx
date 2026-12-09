@@ -335,10 +335,13 @@ export default function FlightSim3DView({
         threeCamera = new THREE.Camera();
         threeScene = new THREE.Scene();
 
-        threeScene.add(new THREE.AmbientLight(0xffffff, 0.95));
-        const sun = new THREE.DirectionalLight(0xfffbeb, 1.35);
+        threeScene.add(new THREE.HemisphereLight(0xe0f2fe, 0x334155, 0.9));
+        const sun = new THREE.DirectionalLight(0xfffbeb, 1.65);
         sun.position.set(140, -90, 240);
         threeScene.add(sun);
+        const rim = new THREE.DirectionalLight(0x93c5fd, 0.5);
+        rim.position.set(-160, 140, 80);
+        threeScene.add(rim);
 
         modelHolder = new THREE.Group();
         threeScene.add(modelHolder);
