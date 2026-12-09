@@ -1087,10 +1087,10 @@ export default function FlightSim3DView({
           id="staer-sim3d-nearby-panel"
           style={{
             position: 'absolute',
-            top: typeof window !== 'undefined' && window.innerWidth < 720 ? 116 : 52,
+            top: typeof window !== 'undefined' && window.innerWidth < 720 ? 154 : 52,
             right: 10,
             width: 'min(272px, calc(100% - 20px))',
-            maxHeight: 230,
+            maxHeight: typeof window !== 'undefined' && window.innerWidth < 720 ? 175 : 230,
             overflowY: 'auto',
             zIndex: 25,
             backgroundColor: theme.bgSurface,
