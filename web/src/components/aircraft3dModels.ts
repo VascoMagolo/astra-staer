@@ -804,12 +804,37 @@ function makeTailTexture(tailHex: string, accentHex: string, tailCode: string, i
   return tex;
 }
 
+let cachedWingTex: THREE.CanvasTexture | null = null;
+let cachedFanTex: THREE.CanvasTexture | null = null;
+
+function getSharedWingTexture(): THREE.CanvasTexture {
+  if (!cachedWingTex) cachedWingTex = makeWingTexture();
+  return cachedWingTex;
+}
+
+function getSharedFanTexture(): THREE.CanvasTexture {
+  if (!cachedFanTex) cachedFanTex = makeFanBladeTexture();
+  return cachedFanTex;
+}
+
+export interface BuiltAircraftMesh {
+  group: THREE.Group;
+  rotors: THREE.Object3D[];
+  fans: THREE.Object3D[];
+  beacons: THREE.Object3D[];
+  strobes: THREE.Object3D[];
+  dispose: () => void;
+}
+
 export function buildDetailedAircraftMesh(
   family: AirframeFamily,
   livery: AirlineLivery
-): { group: THREE.Group; rotors: THREE.Object3D[]; dispose: () => void } {
+): BuiltAircraftMesh {
   const group = new THREE.Group();
   const rotors: THREE.Object3D[] = [];
+  const fans: THREE.Object3D[] = [];
+  const beacons: THREE.Object3D[] = [];
+  const strobes: THREE.Object3D[] = [];
   const textures: THREE.Texture[] = [];
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -825,10 +850,8 @@ export function buildDetailedAircraftMesh(
 
   const fuseTex = makeCurvedFuselageTexture(livery);
   textures.push(fuseTex);
-  const wingTex = makeWingTexture();
-  textures.push(wingTex);
-  const fanTex = makeFanBladeTexture();
-  textures.push(fanTex);
+  const wingTex = getSharedWingTexture();
+  const fanTex = getSharedFanTexture();
 
   const hullMat = trackMat(new THREE.MeshStandardMaterial({ map: fuseTex, metalness: 0.14, roughness: 0.24 }));
   const plainFuseMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.fuselageHex, metalness: 0.14, roughness: 0.25 }));
@@ -885,6 +908,9 @@ export function buildDetailedAircraftMesh(
     return {
       group,
       rotors,
+      fans,
+      beacons,
+      strobes,
       dispose: () => {
         geometries.forEach((g) => g.dispose());
         materials.forEach((m) => m.dispose());
@@ -925,11 +951,12 @@ export function buildDetailedAircraftMesh(
   group.add(satcomDome);
 
   const dorsalBeacon = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.14, 8, 8)),
-    trackMat(new THREE.MeshBasicMaterial({ color: '#ef4444' }))
+    trackGeo(new THREE.SphereGeometry(0.16, 8, 8)),
+    trackMat(new THREE.MeshBasicMaterial({ color: '#ff2d20' }))
   );
-  dorsalBeacon.position.set(0, halfLen * 0.22, r * 1.01);
+  dorsalBeacon.position.set(0, halfLen * 0.22, r * 1.02);
   group.add(dorsalBeacon);
+  beacons.push(dorsalBeacon);
 
   // Corcova superior caraterística do Boeing 747 com proa arredondada
   if (is747) {
@@ -1147,6 +1174,7 @@ export function buildDetailedAircraftMesh(
     const fanDisk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(engR * 0.68, engR * 0.68, 0.12, 18)), fanMat);
     fanDisk.position.set(ex, ey + 1.05, ez);
     group.add(fanDisk);
+    fans.push(fanDisk);
 
     const exhaustPlug = new THREE.Mesh(exhaustPlugGeo, darkMat);
     exhaustPlug.position.set(ex, ey - 1.48, ez);
@@ -1237,9 +1265,21 @@ export function buildDetailedAircraftMesh(
   stbdLight.position.set(tipX, tipMidY, tipZ);
   group.add(stbdLight);
 
+  const strobeMat = trackMat(new THREE.MeshBasicMaterial({ color: '#f8fafc' }));
+  const strobeL = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.2, 8, 8)), strobeMat);
+  strobeL.position.set(-tipX, tipMidY - 0.18, tipZ + 0.04);
+  group.add(strobeL);
+  const strobeR = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.2, 8, 8)), strobeMat);
+  strobeR.position.set(tipX, tipMidY - 0.18, tipZ + 0.04);
+  group.add(strobeR);
+  strobes.push(strobeL, strobeR);
+
   return {
     group,
     rotors,
+    fans,
+    beacons,
+    strobes,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

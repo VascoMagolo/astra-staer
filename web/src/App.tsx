@@ -830,7 +830,7 @@ export default function App(): JSX.Element {
         </div>
 
         {/* Direita: Alertas Emergência, Cobertura, Tema Claro/Escuro e Estado */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '100%' }}>
           {isepOverheadAircraft.length > 0 && (
             <button
               onClick={() => {
@@ -922,8 +922,8 @@ export default function App(): JSX.Element {
                 style={{
                   border: 'none',
                   borderRadius: 6,
-                  padding: '4px 10px',
-                  fontSize: '0.75rem',
+                  padding: '4px 8px',
+                  fontSize: '0.73rem',
                   fontWeight: scope === opt.id ? 600 : 500,
                   backgroundColor: scope === opt.id ? theme.accentSoft : 'transparent',
                   color: scope === opt.id ? theme.accent : theme.textSecondary,

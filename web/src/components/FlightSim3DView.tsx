@@ -8,7 +8,7 @@ import { ArrowLeft, Compass, Eye, Globe, Layers, Plane, Radar, ZoomIn, ZoomOut }
 import { AircraftEnrichedDetails, AircraftTelemetry } from '../../../shared/types';
 import { buildGreatCircleArc } from '../../../shared/radioMath';
 import { ThemeTokens, UiTheme } from '../theme';
-import { buildDetailedAircraftMesh, resolveAirframeFamily, resolveAirlineLivery } from './aircraft3dModels';
+import { buildDetailedAircraftMesh, BuiltAircraftMesh, resolveAirframeFamily, resolveAirlineLivery } from './aircraft3dModels';
 
 interface Props {
   aircraft: AircraftTelemetry[];
@@ -54,6 +54,40 @@ const TMP_LOCAL_MAT = new THREE.Matrix4();
 const TMP_SCALE_VEC = new THREE.Vector3();
 const TMP_VEC3 = new THREE.Vector3();
 
+const SIM_HUB_AIRPORTS: Array<{ code: string; lat: number; lon: number; rwyHdg: number }> = [
+  { code: 'LPPR', lat: 41.2481, lon: -8.6814, rwyHdg: 171 },
+  { code: 'LPPT', lat: 38.7813, lon: -9.1359, rwyHdg: 28 },
+  { code: 'LPFR', lat: 37.0144, lon: -7.9659, rwyHdg: 103 },
+  { code: 'LEMD', lat: 40.4719, lon: -3.5626, rwyHdg: 145 },
+  { code: 'LEBL', lat: 41.2974, lon: 2.0833, rwyHdg: 65 },
+  { code: 'LFPG', lat: 49.0097, lon: 2.5479, rwyHdg: 86 },
+  { code: 'EGLL', lat: 51.47, lon: -0.4543, rwyHdg: 90 },
+  { code: 'EDDF', lat: 50.0379, lon: 8.5622, rwyHdg: 69 },
+  { code: 'EHAM', lat: 52.3105, lon: 4.7683, rwyHdg: 183 },
+  { code: 'KJFK', lat: 40.6413, lon: -73.7781, rwyHdg: 44 },
+  { code: 'SBGR', lat: -23.4356, lon: -46.4731, rwyHdg: 95 },
+  { code: 'RJTT', lat: 35.5494, lon: 139.7798, rwyHdg: 158 }
+];
+
+function animateAircraftParts(built: BuiltAircraftMesh, family: string, nowMs: number) {
+  for (const rot of built.rotors) {
+    if (family === 'helicopter') rot.rotation.z += 0.25;
+    else rot.rotation.y += 0.35;
+  }
+  for (const fan of built.fans) {
+    fan.rotation.y += 0.38;
+  }
+  const beaconOn = nowMs % 1100 < 170;
+  for (const b of built.beacons) {
+    b.visible = beaconOn;
+  }
+  const strobePhase = nowMs % 1400;
+  const strobeOn = strobePhase < 70 || (strobePhase > 150 && strobePhase < 220);
+  for (const s of built.strobes) {
+    s.visible = strobeOn;
+  }
+}
+
 interface Nearby3DAircraft {
   hex: string;
   callsign: string;
@@ -67,6 +101,7 @@ interface Nearby3DAircraft {
   track: number;
   vertRate: number;
   distKm: number;
+  isTcasAlert: boolean;
   updatedAt: number;
   family: ReturnType<typeof resolveAirframeFamily>['family'];
   livery: ReturnType<typeof resolveAirlineLivery>;
@@ -139,6 +174,8 @@ export default function FlightSim3DView({
     track: number;
     speedKt: number;
     vertRate: number;
+    bankTargetRad: number;
+    smoothedBankRad: number;
     updatedAt: number;
   }>({
     lat: activeAc?.lat ?? 41.1785,
@@ -147,19 +184,33 @@ export default function FlightSim3DView({
     track: activeAc?.track ?? 0,
     speedKt: activeAc?.speed ?? 0,
     vertRate: activeAc?.vert_rate ?? 0,
+    bankTargetRad: 0,
+    smoothedBankRad: 0,
     updatedAt: Date.now()
   });
 
   useEffect(() => {
     if (!activeAc || typeof activeAc.lat !== 'number' || typeof activeAc.lon !== 'number') return;
+    const prev = simStateRef.current;
+    const now = Date.now();
+    const dtSec = Math.max(0.25, (now - prev.updatedAt) / 1000);
+    const nextTrack = typeof activeAc.track === 'number' ? activeAc.track : prev.track;
+    let deltaTrack = nextTrack - prev.track;
+    if (deltaTrack > 180) deltaTrack -= 360;
+    if (deltaTrack < -180) deltaTrack += 360;
+    const turnRate = dtSec < 12 ? deltaTrack / dtSec : 0;
+    const bankTargetRad = Math.max(-0.42, Math.min(0.42, turnRate * 0.045));
+
     simStateRef.current = {
       lat: activeAc.lat,
       lon: activeAc.lon,
       altM: Math.max(60, (activeAc.altitude ?? 10000) * 0.3048),
-      track: typeof activeAc.track === 'number' ? activeAc.track : simStateRef.current.track,
+      track: nextTrack,
       speedKt: typeof activeAc.speed === 'number' ? activeAc.speed : 0,
       vertRate: typeof activeAc.vert_rate === 'number' ? activeAc.vert_rate : 0,
-      updatedAt: Date.now()
+      bankTargetRad,
+      smoothedBankRad: prev.smoothedBankRad,
+      updatedAt: now
     };
   }, [activeAc?.hex, activeAc?.lat, activeAc?.lon, activeAc?.altitude, activeAc?.track, activeAc?.speed, activeAc?.vert_rate]);
 
@@ -183,6 +234,7 @@ export default function FlightSim3DView({
       const distKm = Math.hypot(dLatKm, dLonKm);
       if (distKm > 90) continue;
       const aAltFt = typeof a.altitude === 'number' ? a.altitude : 10000;
+      const relAltFt = Math.round(aAltFt - baseAltFt);
       const fam = resolveAirframeFamily(a.type_code, a.model).family;
       const liv = resolveAirlineLivery(a.callsign, a.operator, null);
       nearby.push({
@@ -193,11 +245,12 @@ export default function FlightSim3DView({
         lon: a.lon,
         altM: Math.max(40, aAltFt * 0.3048),
         altFt: aAltFt,
-        relAltFt: Math.round(aAltFt - baseAltFt),
+        relAltFt,
         speedKt: typeof a.speed === 'number' ? a.speed : 0,
         track: typeof a.track === 'number' ? a.track : 0,
         vertRate: typeof a.vert_rate === 'number' ? a.vert_rate : 0,
         distKm,
+        isTcasAlert: distKm <= 9.26 && Math.abs(relAltFt) <= 1000,
         updatedAt: now,
         family: fam,
         livery: liv
@@ -376,14 +429,15 @@ export default function FlightSim3DView({
     let threeScene: THREE.Scene;
     let threeRenderer: THREE.WebGLRenderer;
     let modelHolder: THREE.Group;
-    let currentBuilt: { group: THREE.Group; rotors: THREE.Object3D[]; dispose: () => void } | null = null;
+    let currentBuilt: BuiltAircraftMesh | null = null;
     let currentSpecKey = '';
-    const nearbyMeshes = new Map<
-      string,
-      { holder: THREE.Group; built: { group: THREE.Group; rotors: THREE.Object3D[]; dispose: () => void }; specKey: string }
-    >();
+    const nearbyMeshes = new Map<string, { holder: THREE.Group; built: BuiltAircraftMesh; specKey: string }>();
     let dropLine: THREE.Line;
     let groundRing: THREE.Mesh;
+    let contrailLine: THREE.Line;
+    const wakeHistory: Array<{ lat: number; lon: number; visualAltM: number }> = [];
+    let lastWakeSampleMs = 0;
+    let lastWakeHex = '';
 
     const syncBuiltMesh = () => {
       if (!modelHolder) return;
@@ -436,6 +490,15 @@ export default function FlightSim3DView({
         );
         threeScene.add(groundRing);
 
+        const contrailGeo = new THREE.BufferGeometry();
+        contrailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(28 * 3), 3));
+        contrailGeo.setDrawRange(0, 0);
+        contrailLine = new THREE.Line(
+          contrailGeo,
+          new THREE.LineBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.55 })
+        );
+        threeScene.add(contrailLine);
+
         threeRenderer = new THREE.WebGLRenderer({
           canvas: _map.getCanvas(),
           context: gl,
@@ -451,16 +514,11 @@ export default function FlightSim3DView({
         modelHolder.visible = !isCockpit;
         dropLine.visible = !isCockpit;
         groundRing.visible = !isCockpit;
+        if (contrailLine) contrailLine.visible = !isCockpit;
 
-        // Roda hélices/rotores se for turboélice ou helicóptero
-        if (currentBuilt && currentBuilt.rotors.length > 0) {
-          for (const rot of currentBuilt.rotors) {
-            if (activeSpecRef.current.family === 'helicopter') {
-              rot.rotation.z += 0.25;
-            } else {
-              rot.rotation.y += 0.35;
-            }
-          }
+        const nowMs = Date.now();
+        if (currentBuilt) {
+          animateAircraftParts(currentBuilt, activeSpecRef.current.family, nowMs);
         }
 
         const pose = getInterpolatedPose();
@@ -492,9 +550,11 @@ export default function FlightSim3DView({
         );
 
         const pitchAngle = Math.max(-0.26, Math.min(0.26, (pose.vertRate / 3500) * 0.22));
+        simStateRef.current.smoothedBankRad +=
+          (simStateRef.current.bankTargetRad - simStateRef.current.smoothedBankRad) * 0.08;
         modelHolder.position.set(0, 0, 0);
         modelHolder.scale.set(visualMetersPerUnit, visualMetersPerUnit, visualMetersPerUnit);
-        modelHolder.rotation.set(pitchAngle, 0, (-pose.track * Math.PI) / 180, 'ZYX');
+        modelHolder.rotation.set(pitchAngle, simStateRef.current.smoothedBankRad, (-pose.track * Math.PI) / 180, 'ZYX');
 
         const posAttr = dropLine.geometry.getAttribute('position') as THREE.BufferAttribute;
         posAttr.setXYZ(0, 0, 0, 0);
@@ -502,6 +562,37 @@ export default function FlightSim3DView({
         posAttr.needsUpdate = true;
         groundRing.scale.set(visualMetersPerUnit, visualMetersPerUnit, visualMetersPerUnit);
         groundRing.position.set(0, 0, -visualHoverM + 0.5);
+
+        // Rasto / Contrail 3D no ar atrás da aeronave
+        const curHex = activeSpecRef.current.livery.wordmark + ':' + pose.track.toFixed(0);
+        if (lastWakeHex && lastWakeHex.split(':')[0] !== curHex.split(':')[0]) {
+          wakeHistory.length = 0;
+        }
+        lastWakeHex = curHex;
+        if (nowMs - lastWakeSampleMs > 550) {
+          lastWakeSampleMs = nowMs;
+          wakeHistory.push({ lat: pose.lat, lon: pose.lon, visualAltM });
+          if (wakeHistory.length > 26) wakeHistory.shift();
+        }
+        if (contrailLine) {
+          const cMat = contrailLine.material as THREE.LineBasicMaterial;
+          cMat.color.setHex(pose.altM > 7600 ? 0xf8fafc : 0x38bdf8);
+          cMat.opacity = pose.altM > 7600 ? 0.62 : 0.36;
+          const cAttr = contrailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+          let count = 0;
+          for (const pt of wakeHistory) {
+            if (count >= 26) break;
+            const wOrg = maplibregl.MercatorCoordinate.fromLngLat([pt.lon, pt.lat], pt.visualAltM);
+            cAttr.setXYZ(count, (wOrg.x - origin.x) / meterUnit, -(wOrg.y - origin.y) / meterUnit, (wOrg.z - origin.z) / meterUnit);
+            count++;
+          }
+          if (count < 28) {
+            cAttr.setXYZ(count, 0, 0, 0);
+            count++;
+          }
+          cAttr.needsUpdate = true;
+          contrailLine.geometry.setDrawRange(0, count);
+        }
 
         TMP_PROJ_MAT.fromArray(options.defaultProjectionData.mainMatrix as any);
         // Raiz do mundo 3D em metros reais centrada na aeronave principal (elimina perda de precisão float32 em close-up)
@@ -521,7 +612,6 @@ export default function FlightSim3DView({
         }
 
         const heightScale = Math.min(1, visualHoverM / Math.max(50, aglRealM));
-        const nowMs = Date.now();
         const canvasW = canvas.clientWidth || containerRef.current?.clientWidth || 1280;
         const canvasH = canvas.clientHeight || containerRef.current?.clientHeight || 720;
 
@@ -541,12 +631,7 @@ export default function FlightSim3DView({
             nearbyMeshes.set(n.hex, slot);
           }
 
-          if (slot.built.rotors.length > 0) {
-            for (const rot of slot.built.rotors) {
-              if (n.family === 'helicopter') rot.rotation.z += 0.25;
-              else rot.rotation.y += 0.35;
-            }
-          }
+          animateAircraftParts(slot.built, n.family, nowMs);
 
           const nDtSec = Math.min(7, Math.max(0, (nowMs - n.updatedAt) / 1000));
           let nLat = n.lat;
@@ -684,6 +769,50 @@ export default function FlightSim3DView({
           type: 'line',
           source: 'sim-trail',
           paint: { 'line-color': '#34a853', 'line-width': 3.2, 'line-opacity': 0.9 }
+        });
+      }
+
+      if (!map.getSource('sim-airports')) {
+        const airportFeatures = SIM_HUB_AIRPORTS.map((ap) => ({
+          type: 'Feature' as const,
+          properties: { code: ap.code },
+          geometry: { type: 'Point' as const, coordinates: [ap.lon, ap.lat] }
+        }));
+        const runwayFeatures = SIM_HUB_AIRPORTS.map((ap) => {
+          const rad = (ap.rwyHdg * Math.PI) / 180;
+          const dLat = (8 / 111.32) * Math.cos(rad);
+          const dLon = (8 / (111.32 * Math.max(0.2, Math.cos((ap.lat * Math.PI) / 180)))) * Math.sin(rad);
+          return {
+            type: 'Feature' as const,
+            properties: { code: ap.code },
+            geometry: {
+              type: 'LineString' as const,
+              coordinates: [
+                [ap.lon - dLon, ap.lat - dLat],
+                [ap.lon + dLon, ap.lat + dLat]
+              ]
+            }
+          };
+        });
+        map.addSource('sim-airports', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: airportFeatures }
+        });
+        map.addSource('sim-runways', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: runwayFeatures }
+        });
+        map.addLayer({
+          id: 'sim-runways-layer',
+          type: 'line',
+          source: 'sim-runways',
+          paint: { 'line-color': '#38bdf8', 'line-width': 2.5, 'line-dasharray': [3, 3], 'line-opacity': 0.78 }
+        });
+        map.addLayer({
+          id: 'sim-airports-layer',
+          type: 'circle',
+          source: 'sim-airports',
+          paint: { 'circle-radius': 6, 'circle-color': '#0ea5e9', 'circle-stroke-width': 2, 'circle-stroke-color': '#ffffff' }
         });
       }
 
@@ -835,8 +964,8 @@ export default function FlightSim3DView({
               gap: 4,
               padding: '3px 7px',
               borderRadius: 6,
-              border: `1px solid ${theme.accent}`,
-              backgroundColor: 'rgba(15, 23, 42, 0.84)',
+              border: `1px solid ${n.isTcasAlert ? '#ea4335' : theme.accent}`,
+              backgroundColor: n.isTcasAlert ? 'rgba(153, 27, 27, 0.92)' : 'rgba(15, 23, 42, 0.84)',
               color: '#f8fafc',
               fontSize: '0.66rem',
               fontWeight: 700,
@@ -845,7 +974,7 @@ export default function FlightSim3DView({
               boxShadow: '0 2px 8px rgba(0,0,0,0.45)'
             }}
           >
-            <span style={{ color: '#38bdf8' }}>✈</span>
+            <span style={{ color: n.isTcasAlert ? '#fde047' : '#38bdf8' }}>{n.isTcasAlert ? '⚠ TCAS' : '✈'}</span>
             <span>{n.callsign}</span>
             <span style={{ color: '#94a3b8', fontWeight: 600 }}>{n.distKm.toFixed(1)}km</span>
             <span style={{ color: n.relAltFt > 250 ? '#34a853' : n.relAltFt < -250 ? '#fbbc04' : '#38bdf8' }}>
@@ -854,6 +983,61 @@ export default function FlightSim3DView({
           </button>
         ))}
       </div>
+
+      {/* HUD AERONÁUTICO (MODO COCKPIT PFD) */}
+      {cameraMode === 'cockpit' && activeAc && (
+        <div
+          id="staer-sim3d-cockpit-hud"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            zIndex: 15,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }}
+        >
+          <div
+            style={{
+              width: 'min(380px, 84%)',
+              padding: '14px 18px',
+              borderRadius: 16,
+              border: '1px solid rgba(52, 211, 153, 0.45)',
+              backgroundColor: 'rgba(6, 24, 18, 0.32)',
+              color: '#34d399',
+              fontFamily: 'monospace',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 10
+            }}
+          >
+            <div style={{ fontSize: '0.78rem', fontWeight: 700, letterSpacing: 1.5, borderBottom: '1px solid rgba(52,211,153,0.45)', paddingBottom: 3 }}>
+              HDG {typeof activeAc.track === 'number' ? `${Math.round(activeAc.track).toString().padStart(3, '0')}°` : '---'}
+            </div>
+            <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.82rem', fontWeight: 700 }}>
+              <div style={{ padding: '4px 8px', border: '1px solid rgba(52,211,153,0.45)', borderRadius: 6 }}>
+                SPD {spdKt !== null ? `${spdKt} KT` : '---'}
+              </div>
+              <div
+                style={{
+                  width: 68,
+                  height: 2,
+                  backgroundColor: '#34d399',
+                  transform: `translateY(${Math.max(-14, Math.min(14, -(activeAc.vert_rate ?? 0) / 220))}px)`
+                }}
+              />
+              <div style={{ padding: '4px 8px', border: '1px solid rgba(52,211,153,0.45)', borderRadius: 6, textAlign: 'right' }}>
+                ALT {altFt !== null ? `${altFt.toLocaleString()} FT` : '---'}
+              </div>
+            </div>
+            <div style={{ fontSize: '0.7rem', opacity: 0.9 }}>
+              VS {typeof activeAc.vert_rate === 'number' ? `${activeAc.vert_rate > 0 ? '+' : ''}${activeAc.vert_rate} FPM` : '0 FPM'}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* BARRA SUPERIOR RESPONSIVA (DESKTOP + MOBILE) */}
       <div
@@ -1021,8 +1205,11 @@ export default function FlightSim3DView({
               boxShadow: theme.shadow
             }}
           >
-            <Radar size={13} color={theme.accent} />
+            <Radar size={13} color={nearbyList.some((n) => n.isTcasAlert) ? '#ea4335' : theme.accent} />
             Próximos ({nearbyList.length})
+            {nearbyList.some((n) => n.isTcasAlert) && (
+              <span style={{ color: '#ea4335', fontWeight: 800 }}>· TCAS</span>
+            )}
           </button>
 
           {/* CONTROLOS DIRETOS DE ZOOM CLOSE-UP (PARA PC E TOUCH MOBILE) */}
@@ -1126,8 +1313,8 @@ export default function FlightSim3DView({
                     gap: 8,
                     padding: '6px 8px',
                     borderRadius: 8,
-                    border: `1px solid ${theme.border}`,
-                    backgroundColor: theme.bgElevated,
+                    border: `1px solid ${n.isTcasAlert ? '#ea4335' : theme.border}`,
+                    backgroundColor: n.isTcasAlert ? 'rgba(234, 67, 53, 0.14)' : theme.bgElevated,
                     color: theme.textPrimary,
                     fontSize: '0.72rem',
                     cursor: 'pointer',
@@ -1136,6 +1323,7 @@ export default function FlightSim3DView({
                 >
                   <div>
                     <div style={{ fontWeight: 700 }}>
+                      {n.isTcasAlert && <span style={{ color: '#ea4335', marginRight: 4 }}>⚠ TCAS</span>}
                       {n.callsign}
                       {n.typeCode ? ` · ${n.typeCode}` : ''}
                     </div>
