@@ -183,8 +183,10 @@ export default function App(): JSX.Element {
         if (!ac || !ac.hex) continue;
         cache.set(ac.hex, { ac, ts: now });
       }
+      // Só expira entradas com > 75s se o feed atual trouxe massa saudável de dados
+      const ttlMs = incoming.length >= 10 ? 75000 : 120000;
       for (const [hex, entry] of cache.entries()) {
-        if (now - entry.ts > 35000) {
+        if (now - entry.ts > ttlMs) {
           cache.delete(hex);
         }
       }
@@ -220,13 +222,7 @@ export default function App(): JSX.Element {
       }
     };
 
-    if (aircraft.length === 0 && scope === 'global') {
-      fetchTelemetry('region').then(() => {
-        if (isMounted) fetchTelemetry('global');
-      });
-    } else {
-      fetchTelemetry();
-    }
+    fetchTelemetry();
 
     const intervalMs = scope === 'global' ? 6000 : 2800;
     const interval = setInterval(() => fetchTelemetry(), intervalMs);

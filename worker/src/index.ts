@@ -220,129 +220,11 @@ export default {
           2500
         );
 
-        const fetchRegionalAdsb = async () => {
-          if (scope === 'dee') return null;
-          const fi = await fetchJsonWithEdgeCache(
-            `https://cache.staer.local/adsbfi/${snapLat}/${snapLon}/${reqDist}`,
-            `https://opendata.adsb.fi/api/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
-            5,
-            ctx,
-            3200
-          );
-          if (fi && Array.isArray(fi.aircraft)) return { list: fi.aircraft, tag: 'adsb_fi' };
-
-          // Fallback Istio-Envoy em api.adsb.lol (cache 12s para manter quota gratuita folgada)
-          const lol = await fetchJsonWithEdgeCache(
-            `https://cache.staer.local/adsblol/${snapLat}/${snapLon}/${reqDist}`,
-            `https://api.adsb.lol/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
-            12,
-            ctx,
-            3500
-          );
-          if (lol && Array.isArray(lol.ac)) return { list: lol.ac, tag: 'adsb_lol' };
-          return null;
-        };
-
-        // Hubs continentais e globais em cache (120s) para manter <= 9 subrequests e evitar burst limits no Worker
-        const fetchGlobalHubs = async () => {
-          if (scope !== 'global') return [];
-          const hubs = [
-            { lat: 40.4, lon: -3.7, id: 'iberia' },
-            { lat: 49.8, lon: 4.0, id: 'eu_cen' },
-            { lat: 40.7, lon: -74.0, id: 'use' },
-            { lat: 34.0, lon: -118.2, id: 'usw' },
-            { lat: 25.2, lon: 55.3, id: 'me' },
-            { lat: 35.6, lon: 139.7, id: 'asia' },
-            { lat: -23.5, lon: -46.6, id: 'sa' }
-          ];
-          const results = await Promise.all(
-            hubs.map((h) =>
-              fetchJsonWithEdgeCache(
-                `https://cache.staer.local/hub-v3-${h.id}`,
-                `https://api.adsb.lol/v2/lat/${h.lat}/lon/${h.lon}/dist/250`,
-                120,
-                ctx,
-                2500
-              )
-            )
-          );
-          return results.flatMap((r: any) => (r && Array.isArray(r.ac) ? r.ac : []));
-        };
-
-        // OpenSky apenas no modo global se responder rápido (<= 2.2s), sem travar zooms regionais
-        const fetchOpenSky =
-          scope === 'global' && zoom < 5
-            ? fetchJsonWithEdgeCache(
-                `https://cache.staer.local/opensky-global`,
-                `https://opensky-network.org/api/states/all`,
-                20,
-                ctx,
-                2200
-              )
-            : Promise.resolve(null);
-
-        const [deeData, regionalRes, globalHubList, openSkyData] = await Promise.all([
-          fetchDee,
-          fetchRegionalAdsb(),
-          fetchGlobalHubs(),
-          fetchOpenSky
-        ]);
-
-        const merged = new Map<string, any>();
-        const activeSources: string[] = [];
-
-        // A. OpenSky Global (base mundial gratuita)
-        if (openSkyData && Array.isArray(openSkyData.states)) {
-          activeSources.push('opensky');
-          for (const st of openSkyData.states) {
-            const hex = (st[0] || '').trim().toLowerCase();
-            const lon = st[5];
-            const lat = st[6];
-            if (!hex || typeof lat !== 'number' || typeof lon !== 'number') continue;
-
-            const altM = typeof st[7] === 'number' ? st[7] : (typeof st[13] === 'number' ? st[13] : null);
-            const altFt = altM !== null ? Math.round(altM * 3.28084) : null;
-            const velocityMs = st[9];
-            const speedKt = typeof velocityMs === 'number' ? Math.round(velocityMs * 1.94384) : null;
-            const track = typeof st[10] === 'number' ? Math.round(st[10] * 10) / 10 : null;
-            const vertMs = st[11];
-            const vertFpm = typeof vertMs === 'number' ? Math.round(vertMs * 196.85) : null;
-
-            merged.set(hex, {
-              hex,
-              callsign: st[1] ? String(st[1]).trim() || null : null,
-              lat,
-              lon,
-              altitude: altFt,
-              speed: speedKt,
-              track,
-              vert_rate: vertFpm,
-              squawk: st[14] || null,
-              rssi: -30.0,
-              distance_km: null,
-              distance_nm: null,
-              azimuth: null,
-              elevation: null,
-              p_norm: null,
-              origin_country: st[2] || null,
-              source: 'opensky'
-            });
-          }
-        }
-
-        // B. adsb.fi / adsb.lol Regional & Hubs Globais (com modelo específico, matrícula, OAT, vento)
-        const combinedAdsb = [
-          ...(globalHubList || []),
-          ...(regionalRes && Array.isArray(regionalRes.list) ? regionalRes.list : [])
-        ];
-        if (combinedAdsb.length > 0) {
-          activeSources.push(regionalRes?.tag || 'adsb_lol_global');
-          for (const ac of combinedAdsb) {
-            const hex = (ac.hex || '').trim().toLowerCase();
-            const lat = ac.lat;
-            const lon = ac.lon;
-            if (!hex || typeof lat !== 'number' || typeof lon !== 'number') continue;
-            // Ignora torres de solo e viaturas aeroportuárias (TWR / GND / C1-C2 / Follow-Me)
+        // Mantém fallback stale em Cache API (para nunca devolver 0 aviões se adsb.fi/adsb.lol falharem num poll)
+        const compactAdsbList = (rawList: any[], maxItems: number) => {
+          const out: any[] = [];
+          for (const ac of rawList) {
+            if (!ac || !ac.hex || typeof ac.lat !== 'number' || typeof ac.lon !== 'number') continue;
             const fl = ac.flight ? String(ac.flight).trim() : '';
             if (
               ac.t === 'TWR' ||
@@ -355,6 +237,201 @@ export default {
             ) {
               continue;
             }
+            out.push({
+              hex: String(ac.hex).trim().toLowerCase(),
+              flight: fl || null,
+              lat: ac.lat,
+              lon: ac.lon,
+              alt_baro: ac.alt_baro ?? null,
+              gs: typeof ac.gs === 'number' ? Math.round(ac.gs) : null,
+              track: typeof ac.track === 'number' ? Math.round(ac.track * 10) / 10 : null,
+              baro_rate: typeof ac.baro_rate === 'number' ? ac.baro_rate : null,
+              squawk: ac.squawk || null,
+              rssi: typeof ac.rssi === 'number' ? ac.rssi : null,
+              r: ac.r || null,
+              t: ac.t || null,
+              desc: ac.desc || null,
+              ownOp: ac.ownOp || null,
+              wd: typeof ac.wd === 'number' ? ac.wd : null,
+              ws: typeof ac.ws === 'number' ? ac.ws : null,
+              oat: typeof ac.oat === 'number' ? ac.oat : null,
+              mach: typeof ac.mach === 'number' ? ac.mach : null
+            });
+            if (out.length >= maxItems) break;
+          }
+          return out;
+        };
+
+        const cache = caches.default;
+
+        const fetchRegionalAdsb = async (): Promise<{ list: any[]; tag: string } | null> => {
+          if (scope === 'dee') return null;
+          const staleReq = new Request(`https://cache.staer.local/reg-stale-v1/${snapLat}/${snapLon}/${reqDist}`);
+          const freshReq = new Request(`https://cache.staer.local/reg-fresh-v1/${snapLat}/${snapLon}/${reqDist}`);
+          const freshHit = await cache.match(freshReq);
+          if (freshHit) {
+            return (await freshHit.json()) as { list: any[]; tag: string };
+          }
+
+          let list: any[] | null = null;
+          let tag = 'adsb_fi';
+
+          try {
+            const res = await fetchWithTimeout(
+              `https://opendata.adsb.fi/api/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
+              2800
+            );
+            if (res.ok) {
+              const j: any = await res.json();
+              if (j && Array.isArray(j.aircraft)) {
+                list = compactAdsbList(j.aircraft, 450);
+              }
+            }
+          } catch {}
+
+          if (!list) {
+            try {
+              const res = await fetchWithTimeout(
+                `https://api.adsb.lol/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
+                3000
+              );
+              if (res.ok) {
+                const j: any = await res.json();
+                if (j && Array.isArray(j.ac)) {
+                  list = compactAdsbList(j.ac, 450);
+                  tag = 'adsb_lol';
+                }
+              }
+            } catch {}
+          }
+
+          if (list && list.length > 0) {
+            const payload = { list, tag };
+            const body = JSON.stringify(payload);
+            ctx.waitUntil(
+              Promise.all([
+                cache.put(
+                  freshReq,
+                  new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=5' } })
+                ),
+                cache.put(
+                  staleReq,
+                  new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=120' } })
+                )
+              ])
+            );
+            return payload;
+          }
+
+          const staleHit = await cache.match(staleReq);
+          if (staleHit) {
+            return (await staleHit.json()) as { list: any[]; tag: string };
+          }
+          return null;
+        };
+
+        // Bundle único compacto de hubs globais (~110 KB, 1 read em cache -> <1.5ms CPU no Worker gratuito)
+        const fetchGlobalHubs = async () => {
+          if (scope !== 'global') return [];
+          const bundleFreshReq = new Request(`https://cache.staer.local/global-hub-bundle-v4`);
+          const bundleStaleReq = new Request(`https://cache.staer.local/global-hub-bundle-v4-stale`);
+          const freshHit = await cache.match(bundleFreshReq);
+          if (freshHit) {
+            const parsed: any = await freshHit.json();
+            return Array.isArray(parsed?.list) ? parsed.list : [];
+          }
+
+          let prevByHub: Record<string, any[]> = {};
+          let prevCursor = 0;
+          const staleHit = await cache.match(bundleStaleReq);
+          if (staleHit) {
+            try {
+              const staleParsed: any = await staleHit.json();
+              if (staleParsed?.byHub && typeof staleParsed.byHub === 'object') {
+                prevByHub = staleParsed.byHub;
+              }
+              if (typeof staleParsed?.cursor === 'number') {
+                prevCursor = staleParsed.cursor;
+              }
+            } catch {}
+          }
+
+          const hubs = [
+            { lat: 40.4, lon: -3.7, id: 'iberia', max: 160 },
+            { lat: 49.8, lon: 4.0, id: 'eu_cen', max: 220 },
+            { lat: 40.7, lon: -74.0, id: 'use', max: 120 },
+            { lat: 35.6, lon: 139.7, id: 'asia', max: 110 },
+            { lat: -23.5, lon: -46.6, id: 'sa', max: 100 },
+            { lat: 34.0, lon: -118.2, id: 'usw', max: 100 },
+            { lat: 25.2, lon: 55.3, id: 'me', max: 100 }
+          ];
+
+          const nextByHub: Record<string, any[]> = { ...prevByHub };
+          // Rotação incremental de 2 hubs quando já temos cache stale (mantém CPU < 2.5ms e evita 503 Worker limit)
+          const hasWarmBase = Object.keys(prevByHub).length >= 5;
+          const targetHubs = hasWarmBase
+            ? [hubs[prevCursor % hubs.length], hubs[(prevCursor + 1) % hubs.length]]
+            : hubs.slice(0, 5);
+          const nextCursor = hasWarmBase ? (prevCursor + 2) % hubs.length : 5;
+
+          await Promise.all(
+            targetHubs.map(async (h) => {
+              try {
+                const res = await fetchWithTimeout(
+                  `https://api.adsb.lol/v2/lat/${h.lat}/lon/${h.lon}/dist/250`,
+                  2200
+                );
+                if (res.ok) {
+                  const j: any = await res.json();
+                  if (j && Array.isArray(j.ac) && j.ac.length > 0) {
+                    nextByHub[h.id] = compactAdsbList(j.ac, h.max);
+                  }
+                }
+              } catch {}
+            })
+          );
+
+          const list = Object.values(nextByHub).flat();
+          if (list.length > 0) {
+            const freshBody = JSON.stringify({ list });
+            const staleBody = JSON.stringify({ byHub: nextByHub, cursor: nextCursor });
+            ctx.waitUntil(
+              Promise.all([
+                cache.put(
+                  bundleFreshReq,
+                  new Response(freshBody, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=40' } })
+                ),
+                cache.put(
+                  bundleStaleReq,
+                  new Response(staleBody, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=900' } })
+                )
+              ])
+            );
+          }
+          return list;
+        };
+
+        const [deeData, regionalRes, globalHubList] = await Promise.all([
+          fetchDee,
+          fetchRegionalAdsb(),
+          fetchGlobalHubs()
+        ]);
+
+        const merged = new Map<string, any>();
+        const activeSources: string[] = [];
+
+        // B. adsb.fi / adsb.lol Regional & Hubs Globais já compactados
+        const combinedAdsb = [
+          ...(globalHubList || []),
+          ...(regionalRes && Array.isArray(regionalRes.list) ? regionalRes.list : [])
+        ];
+        if (combinedAdsb.length > 0) {
+          activeSources.push(regionalRes?.tag || 'adsb_lol_global');
+          for (const ac of combinedAdsb) {
+            const hex = ac.hex;
+            const lat = ac.lat;
+            const lon = ac.lon;
+            if (!hex || typeof lat !== 'number' || typeof lon !== 'number') continue;
 
             const speedKt = typeof ac.gs === 'number' ? Math.round(ac.gs) : null;
             const altBaro = sanitizeAltFt(ac.alt_baro, speedKt);
