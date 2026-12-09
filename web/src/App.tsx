@@ -758,8 +758,8 @@ export default function App(): JSX.Element {
                 key={opt.id}
                 onClick={() => {
                   setScope(opt.id);
-                  if (opt.id === 'global' && viewport.zoom > 5) {
-                    setFlyToCommand({ lat: 35, lon: -10, zoom: 3, ts: Date.now() });
+                  if (opt.id === 'global' && viewport.zoom > 4) {
+                    setFlyToCommand({ lat: 18, lon: 10, zoom: 2, ts: Date.now() });
                   } else if (opt.id === 'dee') {
                     setFlyToCommand({
                       lat: STATION_COORDINATES.lat,
