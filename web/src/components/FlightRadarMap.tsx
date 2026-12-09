@@ -36,6 +36,15 @@ interface Props {
   enableDeadReckoning?: boolean;
   compareDee?: boolean;
   onSelectAircraft: (hex: string) => void;
+  onSelectAirport?: (airport: {
+    code: string;
+    icao?: string;
+    name?: string;
+    municipality?: string;
+    country?: string;
+    lat: number;
+    lon: number;
+  }) => void;
   onViewportChange: (viewport: MapViewport) => void;
   onVisibleCountChange?: (count: number) => void;
 }
@@ -67,6 +76,7 @@ export default function FlightRadarMap({
   enableDeadReckoning = true,
   compareDee = false,
   onSelectAircraft,
+  onSelectAirport,
   onViewportChange,
   onVisibleCountChange
 }: Props): JSX.Element {
@@ -88,6 +98,8 @@ export default function FlightRadarMap({
   const isAnimatingZoomRef = useRef(false);
   const selectedHexRef = useRef(selectedHex);
   selectedHexRef.current = selectedHex;
+  const onSelectAirportRef = useRef(onSelectAirport);
+  onSelectAirportRef.current = onSelectAirport;
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const weatherCtrlRef = useRef<WeatherCanvasController | null>(null);
   const liveTrailRef = useRef<{ [hex: string]: [number, number][] }>({});
@@ -399,7 +411,15 @@ export default function FlightRadarMap({
     const labelFg = theme === 'light' ? '#202124' : '#f1f3f4';
     const labelBorder = theme === 'light' ? '#dadce0' : '#3c4043';
 
-    renderList.forEach((ac) => {
+    // Prioriza seleção, emergência e antena DEE no culling de etiquetas sobrepostas
+    const orderedForLabels = [...renderList].sort((a, b) => {
+      const score = (x: AircraftTelemetry) =>
+        x.hex === selectedHex ? 3 : x.squawk && EMERGENCY_SQUAWKS.has(x.squawk) ? 2 : x.source === 'rx_dee' ? 1 : 0;
+      return score(b) - score(a);
+    });
+    const occupiedLabelCells = new Set<string>();
+
+    orderedForLabels.forEach((ac) => {
       const acLat = ac.lat;
       const acLon = ac.lon;
       if (typeof acLat !== 'number' || typeof acLon !== 'number') return;
@@ -407,6 +427,25 @@ export default function FlightRadarMap({
 
       const isSelected = ac.hex === selectedHex;
       const isEmergency = Boolean(ac.squawk && EMERGENCY_SQUAWKS.has(ac.squawk));
+      let renderLabel = false;
+      if (isSelected || isEmergency) {
+        renderLabel = true;
+        try {
+          const pt = map.latLngToContainerPoint([acLat, acLon]);
+          occupiedLabelCells.add(`${Math.floor(pt.x / 94)}:${Math.floor(pt.y / 28)}`);
+        } catch {}
+      } else if (showLabels) {
+        try {
+          const pt = map.latLngToContainerPoint([acLat, acLon]);
+          const cell = `${Math.floor(pt.x / 94)}:${Math.floor(pt.y / 28)}`;
+          if (!occupiedLabelCells.has(cell)) {
+            renderLabel = true;
+            occupiedLabelCells.add(cell);
+          }
+        } catch {
+          renderLabel = true;
+        }
+      }
       const rawRot = typeof ac.track === 'number' && !isNaN(ac.track) ? ac.track : 0;
       const rot = Math.round(rawRot / 3) * 3; // Estabiliza rotação (3°) para evitar recriação DOM constante
       const alt = typeof ac.altitude === 'number' && !isNaN(ac.altitude) ? ac.altitude : 0;
@@ -442,7 +481,7 @@ export default function FlightRadarMap({
             </svg>
           </div>
           ${
-            showLabels || isSelected || isEmergency
+            renderLabel
               ? `<div style="background: ${
                   isEmergency ? '#ea4335' : isSelected ? '#fbbc04' : labelBg
                 }; color: ${
@@ -620,13 +659,24 @@ export default function FlightRadarMap({
       const origCode = origin.iata || origin.icao || 'ORIG';
       const origIcon = L.divIcon({
         className: 'airport-marker',
-        html: `<div style="background:#202124; border:2px solid #8ab4f8; color:#f1f3f4; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.4);">${origCode}</div>`,
+        html: `<div style="background:#202124; border:2px solid #8ab4f8; color:#f1f3f4; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.4); cursor:pointer;">${origCode}</div>`,
         iconSize: [44, 20],
         iconAnchor: [22, 10]
       });
-      L.marker([origin.lat, origin.lon], { icon: origIcon, zIndexOffset: 900 })
-        .bindTooltip(`<b>Origem: ${origin.name || origCode}</b><br>${origin.municipality || ''}, ${origin.country || ''}`)
+      const origMarker = L.marker([origin.lat, origin.lon], { icon: origIcon, zIndexOffset: 900 })
+        .bindTooltip(`<b>Origem: ${origin.name || origCode}</b><br>${origin.municipality || ''}, ${origin.country || ''}<br><span style="color:#8ab4f8">Clique para METAR ao vivo</span>`)
         .addTo(group);
+      origMarker.on('click', () =>
+        onSelectAirportRef.current?.({
+          code: origCode,
+          icao: origin.icao || undefined,
+          name: origin.name || undefined,
+          municipality: origin.municipality || undefined,
+          country: origin.country || undefined,
+          lat: origin.lat!,
+          lon: origin.lon!
+        })
+      );
     }
 
     if (dest && typeof dest.lat === 'number' && typeof dest.lon === 'number') {
@@ -636,13 +686,24 @@ export default function FlightRadarMap({
       const destCode = dest.iata || dest.icao || 'DEST';
       const destIcon = L.divIcon({
         className: 'airport-marker',
-        html: `<div style="background:#202124; border:2px solid #fbbc04; color:#f1f3f4; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.4);">${destCode}</div>`,
+        html: `<div style="background:#202124; border:2px solid #fbbc04; color:#f1f3f4; padding:2px 6px; border-radius:6px; font-size:10px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.4); cursor:pointer;">${destCode}</div>`,
         iconSize: [44, 20],
         iconAnchor: [22, 10]
       });
-      L.marker([dest.lat, dest.lon], { icon: destIcon, zIndexOffset: 900 })
-        .bindTooltip(`<b>Destino: ${dest.name || destCode}</b><br>${dest.municipality || ''}, ${dest.country || ''}`)
+      const destMarker = L.marker([dest.lat, dest.lon], { icon: destIcon, zIndexOffset: 900 })
+        .bindTooltip(`<b>Destino: ${dest.name || destCode}</b><br>${dest.municipality || ''}, ${dest.country || ''}<br><span style="color:#fbbc04">Clique para METAR ao vivo</span>`)
         .addTo(group);
+      destMarker.on('click', () =>
+        onSelectAirportRef.current?.({
+          code: destCode,
+          icao: dest.icao || undefined,
+          name: dest.name || undefined,
+          municipality: dest.municipality || undefined,
+          country: dest.country || undefined,
+          lat: dest.lat!,
+          lon: dest.lon!
+        })
+      );
     }
 
     const backendPts: [number, number][] = (selectedDetails?.trail || [])

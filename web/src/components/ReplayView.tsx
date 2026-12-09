@@ -163,7 +163,7 @@ export default function ReplayView({ theme, onStartReplay }: Props): JSX.Element
             >
               <Upload size={16} />
               Importar JSON Offline (aircraft.json)
-              <input type="file" accept=".json,application/json" onChange={handleFileUpload} style={{ display: 'none' }} />
+              <input id="staer-replay-file" name="replayFile" type="file" accept=".json,application/json" onChange={handleFileUpload} style={{ display: 'none' }} />
             </label>
           </div>
 

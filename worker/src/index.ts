@@ -333,8 +333,8 @@ export default {
         // Bundle único compacto de hubs globais (~110 KB, 1 read em cache -> <1.5ms CPU no Worker gratuito)
         const fetchGlobalHubs = async () => {
           if (scope !== 'global') return [];
-          const bundleFreshReq = new Request(`https://cache.staer.local/global-hub-bundle-v5`);
-          const bundleStaleReq = new Request(`https://cache.staer.local/global-hub-bundle-v5-stale`);
+          const bundleFreshReq = new Request(`https://cache.staer.local/global-hub-bundle-v6`);
+          const bundleStaleReq = new Request(`https://cache.staer.local/global-hub-bundle-v6-stale`);
           const freshHit = await cache.match(bundleFreshReq);
           if (freshHit) {
             const parsed: any = await freshHit.json();
@@ -357,14 +357,19 @@ export default {
           }
 
           const hubs = [
-            { lat: 40.4, lon: -3.7, id: 'iberia', max: 130 },
-            { lat: 49.8, lon: 4.0, id: 'eu_cen', max: 170 },
-            { lat: 40.7, lon: -74.0, id: 'use', max: 110 },
-            { lat: 35.6, lon: 139.7, id: 'asia', max: 110 },
-            { lat: -23.5, lon: -46.6, id: 'sa', max: 90 },
-            { lat: 34.0, lon: -118.2, id: 'usw', max: 90 },
-            { lat: 25.2, lon: 55.3, id: 'me', max: 90 },
-            { lat: -33.8, lon: 151.2, id: 'aus', max: 80 }
+            { lat: 40.4, lon: -3.7, id: 'iberia', max: 120 },
+            { lat: 49.8, lon: 4.0, id: 'eu_cen', max: 150 },
+            { lat: 50.0, lon: 21.0, id: 'eu_east', max: 110 },
+            { lat: 45.5, lon: -63.0, id: 'na_atl', max: 50 },
+            { lat: 40.7, lon: -74.0, id: 'use', max: 100 },
+            { lat: 34.0, lon: -118.2, id: 'usw', max: 80 },
+            { lat: -23.5, lon: -46.6, id: 'sa', max: 80 },
+            { lat: -26.2, lon: 28.0, id: 'af_south', max: 60 },
+            { lat: 25.2, lon: 55.3, id: 'me', max: 80 },
+            { lat: 22.5, lon: 77.0, id: 'india', max: 60 },
+            { lat: 1.35, lon: 103.8, id: 'sea', max: 80 },
+            { lat: 35.6, lon: 139.7, id: 'asia', max: 100 },
+            { lat: -33.8, lon: 151.2, id: 'aus', max: 70 }
           ];
 
           const fetchSingleHub = async (h: { lat: number; lon: number; id: string; max: number }) => {
@@ -397,8 +402,8 @@ export default {
           };
 
           const nextByHub: Record<string, any[]> = { ...prevByHub };
-          // No arranque frio carrega TODOS os 8 hubs em 2 levas (Japão/Austrália/EUA/Europa logo de início); depois roda 2 hubs por ciclo (<2.5ms CPU)
-          const hasWarmBase = Object.keys(prevByHub).length >= 7;
+          // No arranque frio carrega os 13 hubs em 3 levas suaves; depois roda 2 hubs por ciclo (<2.5ms CPU)
+          const hasWarmBase = Object.keys(prevByHub).length >= 11;
           const nextCursor = hasWarmBase ? (prevCursor + 2) % hubs.length : 0;
 
           if (hasWarmBase) {
@@ -408,7 +413,8 @@ export default {
             ]);
           } else {
             await Promise.all(hubs.slice(0, 4).map(fetchSingleHub));
-            await Promise.all(hubs.slice(4).map(fetchSingleHub));
+            await Promise.all(hubs.slice(4, 9).map(fetchSingleHub));
+            await Promise.all(hubs.slice(9).map(fetchSingleHub));
           }
 
           const list = Object.values(nextByHub).flat();

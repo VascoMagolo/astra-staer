@@ -6,11 +6,13 @@ import { ThemeTokens } from '../theme';
 
 interface Props {
   aircraft: AircraftTelemetry[];
+  historySamples?: AircraftTelemetry[];
   theme: ThemeTokens;
+  onSelectFlight?: (ac: AircraftTelemetry) => void;
 }
 
-export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element {
-  // Apenas aeronaves captadas diretamente pela antena do DEE / ISEP (com RSSI e Azimute reais)
+export default function RfAnalyticsView({ aircraft, historySamples = [], theme, onSelectFlight }: Props): JSX.Element {
+  // Aeronaves instantâneas captadas diretamente pela antena do DEE / ISEP (com RSSI e Azimute reais)
   const deeSamples = useMemo(
     () =>
       aircraft.filter(
@@ -23,32 +25,53 @@ export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element
     [aircraft]
   );
 
-  // 24 setores de 15° para Diagrama Polar de Cobertura
+  const combinedHistory = useMemo(
+    () => (historySamples.length > deeSamples.length ? historySamples : deeSamples),
+    [historySamples, deeSamples]
+  );
+
+  // 24 setores de 15° para Diagrama Polar (Instantâneo + Envolvente Acumulada)
   const sectors = useMemo(() => {
     const bins = Array.from({ length: 24 }, (_, idx) => ({
       deg: idx * 15,
       maxDistKm: 0,
+      histMaxDistKm: 0,
       count: 0,
-      avgPNorm: 0
+      histCount: 0,
+      avgPNorm: 0,
+      histAvgPNorm: 0
     }));
 
     deeSamples.forEach((a) => {
       const idx = Math.floor(((a.azimuth! % 360) + 360) % 360 / 15) % 24;
       bins[idx].count += 1;
       if (a.distance_km! > bins[idx].maxDistKm) bins[idx].maxDistKm = a.distance_km!;
-      if (typeof a.p_norm === 'number') {
-        bins[idx].avgPNorm += a.p_norm;
-      }
+      if (typeof a.p_norm === 'number') bins[idx].avgPNorm += a.p_norm;
+    });
+
+    combinedHistory.forEach((a) => {
+      if (typeof a.distance_km !== 'number' || typeof a.azimuth !== 'number') return;
+      const idx = Math.floor(((a.azimuth % 360) + 360) % 360 / 15) % 24;
+      bins[idx].histCount += 1;
+      if (a.distance_km > bins[idx].histMaxDistKm) bins[idx].histMaxDistKm = a.distance_km;
+      if (typeof a.p_norm === 'number') bins[idx].histAvgPNorm += a.p_norm;
     });
 
     bins.forEach((b) => {
       if (b.count > 0) b.avgPNorm = Math.round((b.avgPNorm / b.count) * 10) / 10;
+      if (b.histCount > 0) b.histAvgPNorm = Math.round((b.histAvgPNorm / b.histCount) * 10) / 10;
     });
     return bins;
-  }, [deeSamples]);
+  }, [deeSamples, combinedHistory]);
 
-  const maxRangeKm = deeSamples.length ? Math.max(...deeSamples.map((a) => a.distance_km!)) : 0;
-  const maxRangeAc = deeSamples.find((a) => a.distance_km === maxRangeKm);
+  const maxRangeKm = combinedHistory.length
+    ? Math.max(...combinedHistory.map((a) => a.distance_km || 0))
+    : deeSamples.length
+    ? Math.max(...deeSamples.map((a) => a.distance_km!))
+    : 0;
+  const maxRangeAc =
+    combinedHistory.find((a) => a.distance_km === maxRangeKm) ||
+    deeSamples.find((a) => a.distance_km === maxRangeKm);
   const avgPNorm =
     deeSamples.length && deeSamples.some((a) => typeof a.p_norm === 'number')
       ? Math.round(
@@ -56,11 +79,18 @@ export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element
         ) / 10
       : null;
 
-  // Polígono SVG do diagrama polar
+  // Polígonos SVG do diagrama polar (Envolvente Histórica + Instantâneo)
   const maxPlotKm = Math.max(150, Math.ceil(maxRangeKm / 50) * 50);
   const polarPoints = sectors
     .map((s) => {
       const r = (s.maxDistKm / maxPlotKm) * 125;
+      const rad = ((s.deg - 90) * Math.PI) / 180;
+      return `${(160 + r * Math.cos(rad)).toFixed(1)},${(160 + r * Math.sin(rad)).toFixed(1)}`;
+    })
+    .join(' ');
+  const histPolarPoints = sectors
+    .map((s) => {
+      const r = (Math.max(s.histMaxDistKm, s.maxDistKm) / maxPlotKm) * 125;
       const rad = ((s.deg - 90) * Math.PI) / 180;
       return `${(160 + r * Math.cos(rad)).toFixed(1)},${(160 + r * Math.sin(rad)).toFixed(1)}`;
     })
@@ -209,11 +239,23 @@ export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element
               <text x="304" y="164" textAnchor="start" fill={theme.textSecondary} fontSize="10" fontWeight="600">E</text>
               <text x="160" y="310" textAnchor="middle" fill={theme.textSecondary} fontSize="10" fontWeight="600">S</text>
               <text x="16" y="164" textAnchor="end" fill={theme.textSecondary} fontSize="10" fontWeight="600">W</text>
+              {combinedHistory.length > 0 && (
+                <polygon
+                  points={histPolarPoints}
+                  fill="rgba(251, 188, 4, 0.14)"
+                  stroke={theme.warning}
+                  strokeWidth="1.6"
+                  strokeDasharray="4 3"
+                />
+              )}
               {deeSamples.length > 0 && (
                 <polygon points={polarPoints} fill={theme.accentSoft} stroke={theme.accent} strokeWidth="2" />
               )}
               <circle cx="160" cy="160" r="4" fill={theme.success} />
             </svg>
+            <div style={{ fontSize: '0.7rem', color: theme.textSecondary, marginTop: 6, textAlign: 'center' }}>
+              Âmbar tracejado: envolvente acumulada ({combinedHistory.length} amostras) · Azul: instantâneo ({deeSamples.length})
+            </div>
           </div>
 
           <div
@@ -241,8 +283,17 @@ export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element
                 const x = 45 + (Math.min(320, a.distance_km!) / 320) * 390;
                 const y = 20 + (Math.min(45, Math.max(0, -a.rssi)) / 45) * 200;
                 return (
-                  <circle key={a.hex} cx={x} cy={y} r="3.5" fill={theme.accent} opacity="0.85">
-                    <title>{`${a.callsign || a.hex}: ${a.distance_km} km, ${a.rssi} dBFS`}</title>
+                  <circle
+                    key={a.hex}
+                    cx={x}
+                    cy={y}
+                    r="4.2"
+                    fill={theme.accent}
+                    opacity="0.88"
+                    style={{ cursor: onSelectFlight ? 'pointer' : 'default' }}
+                    onClick={() => onSelectFlight?.(a)}
+                  >
+                    <title>{`${a.callsign || a.hex}: ${a.distance_km} km, ${a.rssi} dBFS (clique para ver no mapa)`}</title>
                   </circle>
                 );
               })}
@@ -254,7 +305,7 @@ export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element
         </div>
 
         {/* TABELA DE SETORES E SOMBRA ELETROMAGNÉTICA (ΔL) */}
-        {sectors.some((s) => s.count > 0) && (
+        {sectors.some((s) => s.histCount > 0 || s.count > 0) && (
           <div
             style={{
               backgroundColor: theme.bgSurface,
@@ -266,37 +317,94 @@ export default function RfAnalyticsView({ aircraft, theme }: Props): JSX.Element
             <h3 style={{ margin: '0 0 10px 0', fontSize: '0.92rem', color: theme.textPrimary }}>
               Análise por Setor Azimutal (Deteção de Sombra de Edifícios em torno do ISEP)
             </h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(156px, 1fr))', gap: 8 }}>
               {sectors
-                .filter((s) => s.count > 0)
-                .map((s) => (
-                  <div
-                    key={s.deg}
+                .filter((s) => s.histCount > 0 || s.count > 0)
+                .map((s) => {
+                  const effCount = s.histCount > 0 ? s.histCount : s.count;
+                  const effMax = Math.max(s.histMaxDistKm, s.maxDistKm);
+                  const effPNorm = s.histCount > 0 ? s.histAvgPNorm : s.avgPNorm;
+                  const hasShadow = avgPNorm !== null && effPNorm < avgPNorm - 8;
+                  return (
+                    <div
+                      key={s.deg}
+                      style={{
+                        backgroundColor: theme.bgElevated,
+                        border: `1px solid ${hasShadow ? theme.warning : theme.border}`,
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                        fontSize: '0.75rem'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontWeight: 700, color: theme.accent }}>
+                          {s.deg}°–{s.deg + 15}°
+                        </span>
+                        {hasShadow && (
+                          <span style={{ fontSize: '0.62rem', fontWeight: 700, color: theme.warning }}>
+                            Sombra
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ color: theme.textPrimary, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                        Máx: <strong>{effMax.toFixed(0)} km</strong>
+                      </div>
+                      <div
+                        style={{
+                          color: theme.textSecondary,
+                          fontSize: '0.7rem',
+                          fontVariantNumeric: 'tabular-nums',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        P_norm: {effPNorm} dB ({effCount})
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
+        {/* LISTA CLICÁVEL DE CONTACTOS ATIVOS NA ANTENA DEE */}
+        {deeSamples.length > 0 && (
+          <div
+            style={{
+              backgroundColor: theme.bgSurface,
+              border: `1px solid ${theme.border}`,
+              borderRadius: 12,
+              padding: 18
+            }}
+          >
+            <h3 style={{ margin: '0 0 10px 0', fontSize: '0.92rem', color: theme.textPrimary }}>
+              Aeronaves em Escuta Direta DEE 1090 MHz (clique para abrir no mapa)
+            </h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8 }}>
+              {[...deeSamples]
+                .sort((a, b) => (b.distance_km || 0) - (a.distance_km || 0))
+                .map((a) => (
+                  <button
+                    key={a.hex}
+                    onClick={() => onSelectFlight?.(a)}
                     style={{
+                      textAlign: 'left',
                       backgroundColor: theme.bgElevated,
                       border: `1px solid ${theme.border}`,
                       borderRadius: 8,
                       padding: '8px 10px',
-                      fontSize: '0.75rem'
+                      cursor: onSelectFlight ? 'pointer' : 'default',
+                      color: theme.textPrimary,
+                      fontSize: '0.74rem'
                     }}
                   >
-                    <div style={{ fontWeight: 700, color: theme.accent }}>
-                      {s.deg}°–{s.deg + 15}°
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                      <span>{a.callsign || a.hex.toUpperCase()}</span>
+                      <span style={{ color: theme.accent }}>{a.distance_km?.toFixed(1)} km</span>
                     </div>
-                    <div style={{ color: theme.textPrimary, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
-                      Máx: <strong>{s.maxDistKm.toFixed(0)} km</strong>
+                    <div style={{ color: theme.textSecondary, fontSize: '0.68rem', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                      Az {a.azimuth}° · {a.rssi} dBFS{typeof a.p_norm === 'number' ? ` · P_n ${a.p_norm}` : ''}
                     </div>
-                    <div
-                      style={{
-                        color: theme.textSecondary,
-                        fontSize: '0.7rem',
-                        fontVariantNumeric: 'tabular-nums',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      P_norm: {s.avgPNorm} dB ({s.count})
-                    </div>
-                  </div>
+                  </button>
                 ))}
             </div>
           </div>

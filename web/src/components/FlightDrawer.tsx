@@ -262,6 +262,74 @@ export default function FlightDrawer({
             {meta?.country ? ` · ${meta.country}` : ''}
           </div>
 
+          {(() => {
+            const vr = aircraft?.vert_rate;
+            const alt = aircraft?.altitude;
+            const isGround = typeof alt === 'number' && alt <= 50;
+            const phaseLabel = isGround
+              ? 'No Solo'
+              : typeof vr === 'number' && vr > 250
+              ? `Subida (+${vr.toLocaleString()} fpm)`
+              : typeof vr === 'number' && vr < -250
+              ? `Descida (${vr.toLocaleString()} fpm)`
+              : 'Cruzeiro Nivelado';
+            const phaseColor = isGround
+              ? theme.textMuted
+              : typeof vr === 'number' && vr > 250
+              ? theme.success
+              : typeof vr === 'number' && vr < -250
+              ? theme.warning
+              : theme.accent;
+            return (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                <span
+                  style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 600,
+                    color: phaseColor,
+                    backgroundColor: theme.bgElevated,
+                    border: `1px solid ${theme.border}`,
+                    borderRadius: 9999,
+                    padding: '2px 8px'
+                  }}
+                >
+                  {phaseLabel}
+                </span>
+                {typeof aircraft?.mach === 'number' && (
+                  <span
+                    style={{
+                      fontSize: '0.7rem',
+                      fontWeight: 600,
+                      color: theme.textSecondary,
+                      backgroundColor: theme.bgElevated,
+                      border: `1px solid ${theme.border}`,
+                      borderRadius: 9999,
+                      padding: '2px 8px',
+                      fontVariantNumeric: 'tabular-nums'
+                    }}
+                  >
+                    Mach {aircraft.mach.toFixed(2)}
+                  </span>
+                )}
+                {typeof aircraft?.oat_c === 'number' && (
+                  <span
+                    style={{
+                      fontSize: '0.7rem',
+                      color: theme.textSecondary,
+                      backgroundColor: theme.bgElevated,
+                      border: `1px solid ${theme.border}`,
+                      borderRadius: 9999,
+                      padding: '2px 8px',
+                      fontVariantNumeric: 'tabular-nums'
+                    }}
+                  >
+                    OAT {aircraft.oat_c}°C
+                  </span>
+                )}
+              </div>
+            );
+          })()}
+
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button
               onClick={onToggleFollow}

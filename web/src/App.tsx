@@ -25,6 +25,7 @@ import {
   TrafficScope,
   WeatherLayerMode,
   WeatherGridResponse,
+  WeatherReport,
   ActiveView,
   SnapshotFrame
 } from '../../shared/types';
@@ -99,6 +100,18 @@ export default function App(): JSX.Element {
   const [altitudeFilter, setAltitudeFilter] = useState<'all' | 'low' | 'high'>('all');
   const [trafficFilter, setTrafficFilter] = useState<TrafficCategoryFilter>('all');
   const [compareDee, setCompareDee] = useState<boolean>(false);
+  const [selectedAirport, setSelectedAirport] = useState<{
+    code: string;
+    icao?: string;
+    name?: string;
+    municipality?: string;
+    country?: string;
+    lat: number;
+    lon: number;
+    metar: WeatherReport | null;
+    loading: boolean;
+  } | null>(null);
+  const [rfHistorySamples, setRfHistorySamples] = useState<AircraftTelemetry[]>([]);
   const [isLive, setIsLive] = useState<boolean>(true);
 
   // Estado de Replay Histórico / Offline (UC09 / UC10)
@@ -127,6 +140,7 @@ export default function App(): JSX.Element {
   const metaCacheRef = useRef<Record<string, AircraftMetadata>>({});
   const reqSeqRef = useRef<number>(0);
   const aircraftGeoCacheRef = useRef<Map<string, { ac: AircraftTelemetry; ts: number }>>(new Map());
+  const rfSampleCacheRef = useRef<Map<string, AircraftTelemetry>>(new Map());
 
   const hydrateAircraftList = useCallback((list: AircraftTelemetry[]) => {
     return list.map((ac) => {
@@ -211,6 +225,26 @@ export default function App(): JSX.Element {
         const list = Array.isArray(res?.aircraft) ? res.aircraft : [];
         const merged = mergeIntoGeoCache(list, targetScope);
         setAircraft(merged);
+        // Acumula amostras rx_dee (por hex + setor azimutal) para diagrama polar histórico da sessão
+        let rfUpdated = false;
+        for (const ac of merged) {
+          if (ac.source === 'rx_dee' && typeof ac.azimuth === 'number' && typeof ac.distance_km === 'number') {
+            const bin = Math.floor(((ac.azimuth % 360) + 360) % 360 / 15) % 24;
+            const key = `${ac.hex}:${bin}`;
+            const prev = rfSampleCacheRef.current.get(key);
+            if (!prev || ac.distance_km > (prev.distance_km || 0)) {
+              rfSampleCacheRef.current.set(key, ac);
+              rfUpdated = true;
+            }
+          }
+        }
+        if (rfUpdated) {
+          if (rfSampleCacheRef.current.size > 1200) {
+            const keys = Array.from(rfSampleCacheRef.current.keys()).slice(0, 300);
+            keys.forEach((k) => rfSampleCacheRef.current.delete(k));
+          }
+          setRfHistorySamples(Array.from(rfSampleCacheRef.current.values()));
+        }
         setTotalGlobal(
           typeof res?.total_global === 'number'
             ? Math.max(res.total_global, merged.length)
@@ -340,6 +374,27 @@ export default function App(): JSX.Element {
   const handleViewportChange = useCallback((vp: MapViewport) => {
     setViewport(vp);
   }, []);
+
+  const handleSelectAirport = useCallback(
+    (airport: { code: string; icao?: string; name?: string; municipality?: string; country?: string; lat: number; lon: number }) => {
+      const lookupIcao = (airport.icao || airport.code || '').toUpperCase();
+      setSelectedAirport({ ...airport, metar: null, loading: Boolean(lookupIcao) });
+      if (lookupIcao.length >= 3) {
+        staerApi
+          .getMetar([lookupIcao])
+          .then((list) => {
+            const metar = Array.isArray(list) && list.length > 0 ? list[0] : null;
+            setSelectedAirport((prev) =>
+              prev && (prev.icao || prev.code).toUpperCase() === lookupIcao ? { ...prev, metar, loading: false } : prev
+            );
+          })
+          .catch(() => {
+            setSelectedAirport((prev) => (prev ? { ...prev, loading: false } : prev));
+          });
+      }
+    },
+    []
+  );
 
   const handleToggleUserGps = () => {
     if (userLocation) {
@@ -546,6 +601,7 @@ export default function App(): JSX.Element {
               name="search"
               aria-label="Pesquisar voo, modelo, matrícula ou squawk"
               type="text"
+              autoComplete="off"
               placeholder="Pesquisar voo, modelo (B738, A320), matrícula ou squawk..."
               value={searchQuery}
               onFocus={() => setSearchFocused(true)}
@@ -926,6 +982,8 @@ export default function App(): JSX.Element {
                   <div style={{ width: 1, height: 18, backgroundColor: theme.border, margin: '0 3px' }} />
 
                   <select
+                    id="staer-alt-filter"
+                    name="altitudeFilter"
                     aria-label="Filtrar por altitude"
                     value={altitudeFilter}
                     onChange={(e) => setAltitudeFilter(e.target.value as 'all' | 'low' | 'high')}
@@ -953,6 +1011,8 @@ export default function App(): JSX.Element {
                   </select>
 
                   <select
+                    id="staer-fleet-filter"
+                    name="trafficFilter"
                     aria-label="Filtrar por frota ou recetor"
                     value={trafficFilter}
                     onChange={(e) => setTrafficFilter(e.target.value as TrafficCategoryFilter)}
@@ -1096,6 +1156,7 @@ export default function App(): JSX.Element {
                   enableDeadReckoning={!replayFrames || replayPlaying}
                   compareDee={compareDee}
                   onSelectAircraft={(hex) => setSelectedHex(hex)}
+                  onSelectAirport={handleSelectAirport}
                   onViewportChange={handleViewportChange}
                   onVisibleCountChange={setVisibleCount}
                 />
@@ -1127,6 +1188,72 @@ export default function App(): JSX.Element {
                     <div style={{ color: theme.textSecondary }}>
                       Rede ADS-B na área: <strong>{deeComparison.regionalNetCount}</strong> voos · Eficiência{' '}
                       <strong style={{ color: theme.accent }}>{deeComparison.pct}%</strong>
+                    </div>
+                  </div>
+                )}
+
+                {selectedAirport && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: compareDee ? 94 : 14,
+                      right: 14,
+                      zIndex: 995,
+                      width: 270,
+                      backgroundColor: theme.bgSurface,
+                      border: `1px solid ${theme.accent}`,
+                      borderRadius: 10,
+                      padding: '10px 12px',
+                      boxShadow: theme.shadow,
+                      fontSize: '0.75rem',
+                      lineHeight: 1.45
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ color: theme.accent, fontSize: '0.86rem' }}>
+                        {selectedAirport.code} {selectedAirport.icao ? `(${selectedAirport.icao})` : ''}
+                      </strong>
+                      <button
+                        onClick={() => setSelectedAirport(null)}
+                        aria-label="Fechar aeroporto"
+                        style={{ border: 'none', background: 'transparent', color: theme.textMuted, cursor: 'pointer', display: 'flex' }}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                    <div style={{ color: theme.textPrimary, fontWeight: 600, marginTop: 2 }}>
+                      {selectedAirport.name || selectedAirport.municipality || selectedAirport.code}
+                    </div>
+                    {selectedAirport.municipality && (
+                      <div style={{ color: theme.textSecondary, fontSize: '0.7rem' }}>
+                        {selectedAirport.municipality}
+                        {selectedAirport.country ? `, ${selectedAirport.country}` : ''}
+                      </div>
+                    )}
+                    <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${theme.border}` }}>
+                      {selectedAirport.loading ? (
+                        <span style={{ color: theme.textMuted }}>A obter METAR ao vivo...</span>
+                      ) : selectedAirport.metar ? (
+                        <div style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          <div>
+                            Temp: <strong>{selectedAirport.metar.temp_c ?? '—'}°C</strong> · QNH:{' '}
+                            <strong>{selectedAirport.metar.qnh_hpa ?? '—'} hPa</strong>
+                          </div>
+                          <div>
+                            Vento:{' '}
+                            <strong>
+                              {selectedAirport.metar.wind_dir ?? 'VRB'}° / {selectedAirport.metar.wind_speed_kt ?? 0} kt
+                            </strong>
+                          </div>
+                          {selectedAirport.metar.metar_raw && (
+                            <div style={{ marginTop: 4, fontFamily: 'monospace', fontSize: '0.64rem', color: theme.textMuted, wordBreak: 'break-word' }}>
+                              {selectedAirport.metar.metar_raw}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span style={{ color: theme.textMuted }}>METAR indisponível para este aeródromo</span>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1252,6 +1379,9 @@ export default function App(): JSX.Element {
                         </span>
                       </div>
                       <input
+                        id="staer-replay-range"
+                        name="replayRange"
+                        aria-label="Progresso do replay"
                         type="range"
                         min={0}
                         max={Math.max(0, replayFrames.length - 1)}
@@ -1348,7 +1478,20 @@ export default function App(): JSX.Element {
             />
           )}
 
-          {activeView === 'rf' && <RfAnalyticsView aircraft={activeSourceList} theme={theme} />}
+          {activeView === 'rf' && (
+            <RfAnalyticsView
+              aircraft={activeSourceList}
+              historySamples={rfHistorySamples}
+              theme={theme}
+              onSelectFlight={(ac) => {
+                setSelectedHex(ac.hex);
+                setActiveView('radar');
+                if (typeof ac.lat === 'number' && typeof ac.lon === 'number') {
+                  setFlyToCommand({ lat: ac.lat, lon: ac.lon, zoom: 9, ts: Date.now() });
+                }
+              }}
+            />
+          )}
 
           {activeView === 'replay' && (
             <ReplayView
