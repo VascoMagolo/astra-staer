@@ -33,6 +33,8 @@ interface Props {
   followSelected: boolean;
   flyToCommand: { lat: number; lon: number; zoom: number; ts: number } | null;
   fitBoundsCommand: { bounds: [[number, number], [number, number]]; ts: number } | null;
+  enableDeadReckoning?: boolean;
+  compareDee?: boolean;
   onSelectAircraft: (hex: string) => void;
   onViewportChange: (viewport: MapViewport) => void;
   onVisibleCountChange?: (count: number) => void;
@@ -62,6 +64,8 @@ export default function FlightRadarMap({
   followSelected,
   flyToCommand,
   fitBoundsCommand,
+  enableDeadReckoning = true,
+  compareDee = false,
   onSelectAircraft,
   onViewportChange,
   onVisibleCountChange
@@ -77,6 +81,10 @@ export default function FlightRadarMap({
   const markerStateRef = useRef<{
     [hex: string]: { lat: number; lon: number; zIndex: number; tooltipHtml: string };
   }>({});
+  const drOriginRef = useRef<{
+    [hex: string]: { lat: number; lon: number; speedKt: number; trackDeg: number; ts: number };
+  }>({});
+  const deeRangeCircleRef = useRef<L.Circle | null>(null);
   const isAnimatingZoomRef = useRef(false);
   const selectedHexRef = useRef(selectedHex);
   selectedHexRef.current = selectedHex;
@@ -400,10 +408,14 @@ export default function FlightRadarMap({
       const typeTag = ac.type_code ? ` · ${ac.type_code}` : '';
 
       const iconHtml = `
-        <div style="display:flex; flex-direction:column; align-items:center; position:relative;">
+        <div style="display:flex; flex-direction:column; align-items:center; position:relative; ${
+          compareDee && ac.source !== 'rx_dee' && !isSelected && !isEmergency ? 'opacity:0.55;' : ''
+        }">
           ${
             isEmergency
               ? `<div style="position:absolute; width:${size + 10}px; height:${size + 10}px; top:-5px; border-radius:50%; border:2px solid #ea4335; animation: emergency-ring 1.6s infinite;"></div>`
+              : compareDee && ac.source === 'rx_dee'
+              ? `<div style="position:absolute; width:${size + 8}px; height:${size + 8}px; top:-4px; border-radius:50%; border:2px solid #34a853;"></div>`
               : ''
           }
           <div style="transform: rotate(${rot}deg); line-height:0;">
@@ -449,11 +461,25 @@ export default function FlightRadarMap({
       const targetZ = isEmergency ? 1200 : isSelected ? 1000 : 0;
 
       try {
+        const shouldDr =
+          typeof ac.speed === 'number' &&
+          ac.speed > 45 &&
+          typeof ac.track === 'number' &&
+          !isNaN(ac.track) &&
+          alt > 100;
+
         if (markersRef.current[ac.hex]) {
           const marker = markersRef.current[ac.hex];
           const prev = markerStateRef.current[ac.hex];
           if (!prev || prev.lat !== acLat || prev.lon !== acLon) {
             marker.setLatLng([acLat, acLon]);
+            if (shouldDr) {
+              drOriginRef.current[ac.hex] = { lat: acLat, lon: acLon, speedKt: ac.speed!, trackDeg: ac.track!, ts: Date.now() };
+            } else {
+              delete drOriginRef.current[ac.hex];
+            }
+          } else if (shouldDr && !drOriginRef.current[ac.hex]) {
+            drOriginRef.current[ac.hex] = { lat: acLat, lon: acLon, speedKt: ac.speed!, trackDeg: ac.track!, ts: Date.now() };
           }
           if (lastIconHtmlRef.current[ac.hex] !== iconHtml) {
             marker.setIcon(customIcon);
@@ -476,6 +502,9 @@ export default function FlightRadarMap({
           markersRef.current[ac.hex] = marker;
           lastIconHtmlRef.current[ac.hex] = iconHtml;
           markerStateRef.current[ac.hex] = { lat: acLat, lon: acLon, zIndex: targetZ, tooltipHtml };
+          if (shouldDr) {
+            drOriginRef.current[ac.hex] = { lat: acLat, lon: acLon, speedKt: ac.speed!, trackDeg: ac.track!, ts: Date.now() };
+          }
         }
       } catch {}
     });
@@ -488,9 +517,62 @@ export default function FlightRadarMap({
         delete markersRef.current[hex];
         delete lastIconHtmlRef.current[hex];
         delete markerStateRef.current[hex];
+        delete drOriginRef.current[hex];
       }
     });
-  }, [aircraft, selectedHex, viewportTick, theme, onVisibleCountChange]);
+  }, [aircraft, selectedHex, viewportTick, theme, compareDee, onVisibleCountChange]);
+
+  // 8b. Interpolação Dead Reckoning (~1s) entre polls sem tocar no zoomanim
+  useEffect(() => {
+    if (!enableDeadReckoning) return;
+    const timer = setInterval(() => {
+      const map = mapRef.current;
+      if (!map || isAnimatingZoomRef.current || (map as any)._animatingZoom || document.hidden) return;
+      const now = Date.now();
+      for (const [hex, origin] of Object.entries(drOriginRef.current)) {
+        const marker = markersRef.current[hex];
+        if (!marker) continue;
+        const elapsedSec = Math.min(7, (now - origin.ts) / 1000);
+        if (elapsedSec < 0.8) continue;
+        const distKm = origin.speedKt * 1.852 * (elapsedSec / 3600);
+        const rad = (origin.trackDeg * Math.PI) / 180;
+        const dLat = (distKm / 111.32) * Math.cos(rad);
+        const cosLat = Math.max(0.2, Math.cos((origin.lat * Math.PI) / 180));
+        const dLon = (distKm / (111.32 * cosLat)) * Math.sin(rad);
+        try {
+          marker.setLatLng([origin.lat + dLat, origin.lon + dLon]);
+        } catch {}
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [enableDeadReckoning]);
+
+  // 8c. Anel dinâmico de alcance máximo da antena DEE quando Comparar DEE está ativo
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (deeRangeCircleRef.current) {
+      deeRangeCircleRef.current.remove();
+      deeRangeCircleRef.current = null;
+    }
+    if (!compareDee) return;
+    let maxKm = 0;
+    for (const ac of aircraft) {
+      if (ac.source === 'rx_dee' && typeof ac.distance_km === 'number' && ac.distance_km > maxKm) {
+        maxKm = ac.distance_km;
+      }
+    }
+    if (maxKm > 1) {
+      deeRangeCircleRef.current = L.circle([STATION_COORDINATES.lat, STATION_COORDINATES.lon], {
+        radius: maxKm * 1000,
+        color: '#34a853',
+        weight: 2,
+        dashArray: '6, 6',
+        fillColor: '#34a853',
+        fillOpacity: 0.05
+      }).addTo(map);
+    }
+  }, [compareDee, aircraft]);
 
   // 9. Desenho da Rota Completa + Trajeto Real ao Selecionar Avião
   useEffect(() => {

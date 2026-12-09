@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import {
   Menu,
   Search,
@@ -14,7 +14,8 @@ import {
   LocateFixed,
   Play,
   Pause,
-  Plane
+  Plane,
+  Radar
 } from 'lucide-react';
 import {
   AircraftTelemetry,
@@ -28,7 +29,7 @@ import {
   SnapshotFrame
 } from '../../shared/types';
 import { staerApi } from '../../shared/api';
-import { STATION_COORDINATES } from '../../shared/radioMath';
+import { STATION_COORDINATES, haversineDistanceKm } from '../../shared/radioMath';
 import FlightRadarMap, { MapViewport } from './components/FlightRadarMap';
 import FlightDrawer from './components/FlightDrawer';
 import FlightsTableView from './components/FlightsTableView';
@@ -53,6 +54,12 @@ const SCOPE_OPTIONS: Array<{ id: TrafficScope; label: string }> = [
 ];
 
 const EMERGENCY_SQUAWKS = new Set(['7700', '7600', '7500']);
+const WIDEBODY_TYPES = new Set([
+  'B77W', 'B772', 'B77L', 'B788', 'B789', 'B78X',
+  'A359', 'A35K', 'A332', 'A333', 'A339', 'A388',
+  'B744', 'B748', 'B763', 'B764', 'A343', 'A346'
+]);
+type TrafficCategoryFilter = 'all' | 'dee' | 'tap' | 'ryr' | 'heavy';
 
 const QUICK_HUBS: Array<{ code: string; name: string; lat: number; lon: number; zoom: number }> = [
   { code: 'LPPR', name: 'Porto (Estação DEE)', lat: STATION_COORDINATES.lat, lon: STATION_COORDINATES.lon, zoom: 8 },
@@ -89,6 +96,8 @@ export default function App(): JSX.Element {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchFocused, setSearchFocused] = useState<boolean>(false);
   const [altitudeFilter, setAltitudeFilter] = useState<'all' | 'low' | 'high'>('all');
+  const [trafficFilter, setTrafficFilter] = useState<TrafficCategoryFilter>('all');
+  const [compareDee, setCompareDee] = useState<boolean>(false);
   const [isLive, setIsLive] = useState<boolean>(true);
 
   // Estado de Replay Histórico / Offline (UC09 / UC10)
@@ -354,22 +363,70 @@ export default function App(): JSX.Element {
 
   const activeSourceList = replayFrames ? replayFrames[replayIdx]?.aircraft || [] : aircraft;
 
-  const filteredAircraft = activeSourceList.filter((ac) => {
-    if (!ac || !ac.hex) return false;
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      (ac.callsign && ac.callsign.toLowerCase().includes(q)) ||
-      ac.hex.toLowerCase().includes(q) ||
-      (ac.model && ac.model.toLowerCase().includes(q)) ||
-      (ac.type_code && ac.type_code.toLowerCase().includes(q)) ||
-      (ac.registration && ac.registration.toLowerCase().includes(q)) ||
-      (ac.operator && ac.operator.toLowerCase().includes(q)) ||
-      (ac.squawk && ac.squawk.includes(q))
-    );
-  });
+  const filteredAircraft = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return activeSourceList.filter((ac) => {
+      if (!ac || !ac.hex) return false;
+      if (trafficFilter === 'dee' && ac.source !== 'rx_dee') return false;
+      if (trafficFilter === 'tap' && !(ac.callsign && ac.callsign.toUpperCase().startsWith('TAP'))) return false;
+      if (
+        trafficFilter === 'ryr' &&
+        !(ac.callsign && (ac.callsign.toUpperCase().startsWith('RYR') || ac.callsign.toUpperCase().startsWith('RUK')))
+      ) {
+        return false;
+      }
+      if (trafficFilter === 'heavy' && !(ac.type_code && WIDEBODY_TYPES.has(ac.type_code.toUpperCase()))) return false;
+      if (!q) return true;
+      return (
+        (ac.callsign && ac.callsign.toLowerCase().includes(q)) ||
+        ac.hex.toLowerCase().includes(q) ||
+        (ac.model && ac.model.toLowerCase().includes(q)) ||
+        (ac.type_code && ac.type_code.toLowerCase().includes(q)) ||
+        (ac.registration && ac.registration.toLowerCase().includes(q)) ||
+        (ac.operator && ac.operator.toLowerCase().includes(q)) ||
+        (ac.squawk && ac.squawk.includes(q))
+      );
+    });
+  }, [activeSourceList, trafficFilter, searchQuery]);
 
   const emergencyAircraft = activeSourceList.filter((a) => a.squawk && EMERGENCY_SQUAWKS.has(a.squawk));
+
+  // Alertas de sobrevoo próximo do DEE / ISEP (<= 15 km em voo)
+  const isepOverheadAircraft = useMemo(() => {
+    const hits: Array<{ ac: AircraftTelemetry; distKm: number }> = [];
+    for (const ac of activeSourceList) {
+      if (typeof ac.lat !== 'number' || typeof ac.lon !== 'number') continue;
+      if (typeof ac.altitude === 'number' && ac.altitude <= 100) continue;
+      const distKm =
+        typeof ac.distance_km === 'number'
+          ? ac.distance_km
+          : haversineDistanceKm(STATION_COORDINATES.lat, STATION_COORDINATES.lon, ac.lat, ac.lon);
+      if (distKm <= 15) hits.push({ ac, distKm });
+    }
+    return hits.sort((a, b) => a.distKm - b.distKm);
+  }, [activeSourceList]);
+
+  // Métricas de comparação Antena DEE vs Rede dentro de 200 km do Porto
+  const deeComparison = useMemo(() => {
+    let deeCount = 0;
+    let deeMaxKm = 0;
+    let regionalNetCount = 0;
+    for (const ac of activeSourceList) {
+      if (typeof ac.lat !== 'number' || typeof ac.lon !== 'number') continue;
+      const distKm =
+        typeof ac.distance_km === 'number'
+          ? ac.distance_km
+          : haversineDistanceKm(STATION_COORDINATES.lat, STATION_COORDINATES.lon, ac.lat, ac.lon);
+      if (ac.source === 'rx_dee') {
+        deeCount += 1;
+        if (distKm > deeMaxKm) deeMaxKm = distKm;
+      }
+      if (distKm <= 200) regionalNetCount += 1;
+    }
+    const pct = regionalNetCount > 0 ? Math.min(100, Math.round((deeCount / regionalNetCount) * 100)) : 0;
+    return { deeCount, deeMaxKm: Math.round(deeMaxKm), regionalNetCount, pct };
+  }, [activeSourceList]);
+
   const selectedPlane = activeSourceList.find((a) => a.hex === selectedHex);
 
   const handleFocusRoute = useCallback(() => {
@@ -627,6 +684,38 @@ export default function App(): JSX.Element {
 
         {/* Direita: Alertas Emergência, Cobertura, Tema Claro/Escuro e Estado */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {isepOverheadAircraft.length > 0 && (
+            <button
+              onClick={() => {
+                const nearest = isepOverheadAircraft[0].ac;
+                setActiveView('radar');
+                setSelectedHex(nearest.hex);
+                if (typeof nearest.lat === 'number' && typeof nearest.lon === 'number') {
+                  setFlyToCommand({ lat: nearest.lat, lon: nearest.lon, zoom: 10, ts: Date.now() });
+                }
+              }}
+              title="Aeronave em aproximação/sobrevoo próximo do ISEP (<= 15 km)"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '5px 10px',
+                borderRadius: 9999,
+                border: `1px solid ${theme.success}`,
+                backgroundColor: 'rgba(52, 168, 83, 0.14)',
+                color: theme.success,
+                fontSize: '0.73rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <Plane size={13} />
+              Sobre ISEP: {isepOverheadAircraft[0].ac.callsign || isepOverheadAircraft[0].ac.hex.toUpperCase()} (
+              {isepOverheadAircraft[0].distKm.toFixed(1)} km)
+            </button>
+          )}
+
           {emergencyAircraft.length > 0 && (
             <button
               onClick={() => {
@@ -858,9 +947,71 @@ export default function App(): JSX.Element {
                       {alt === 'all' ? 'Altitudes: Todas' : alt === 'low' ? '< 10k ft' : '> 10k ft'}
                     </button>
                   ))}
+
+                  <div style={{ width: 1, height: 18, backgroundColor: theme.border, margin: '0 4px' }} />
+
+                  {(
+                    [
+                      { id: 'all', label: 'Todos' },
+                      { id: 'dee', label: 'Só Antena DEE' },
+                      { id: 'tap', label: 'TAP' },
+                      { id: 'ryr', label: 'Ryanair' },
+                      { id: 'heavy', label: 'Widebody' }
+                    ] as Array<{ id: TrafficCategoryFilter; label: string }>
+                  ).map((cat) => (
+                    <button
+                      key={cat.id}
+                      onClick={() => setTrafficFilter(cat.id)}
+                      style={{
+                        border: `1px solid ${trafficFilter === cat.id ? theme.accent : theme.border}`,
+                        backgroundColor: trafficFilter === cat.id ? theme.accentSoft : theme.bgElevated,
+                        color: trafficFilter === cat.id ? theme.accent : theme.textSecondary,
+                        borderRadius: 8,
+                        padding: '4px 9px',
+                        fontSize: '0.74rem',
+                        fontWeight: trafficFilter === cat.id ? 600 : 500,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <button
+                    onClick={() => {
+                      setCompareDee((v) => {
+                        const next = !v;
+                        if (next) {
+                          setFlyToCommand({
+                            lat: STATION_COORDINATES.lat,
+                            lon: STATION_COORDINATES.lon,
+                            zoom: 8,
+                            ts: Date.now()
+                          });
+                        }
+                        return next;
+                      });
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      border: `1px solid ${compareDee ? theme.success : theme.border}`,
+                      backgroundColor: compareDee ? 'rgba(52,168,83,0.14)' : theme.bgElevated,
+                      color: compareDee ? theme.success : theme.textPrimary,
+                      borderRadius: 8,
+                      padding: '4px 10px',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    <Radar size={13} /> Comparar DEE
+                  </button>
                   <button
                     onClick={handleToggleUserGps}
                     style={{
@@ -926,10 +1077,43 @@ export default function App(): JSX.Element {
                   followSelected={followSelected}
                   flyToCommand={flyToCommand}
                   fitBoundsCommand={fitBoundsCommand}
+                  enableDeadReckoning={!replayFrames || replayPlaying}
+                  compareDee={compareDee}
                   onSelectAircraft={(hex) => setSelectedHex(hex)}
                   onViewportChange={handleViewportChange}
                   onVisibleCountChange={setVisibleCount}
                 />
+
+                {compareDee && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 14,
+                      right: 14,
+                      zIndex: 990,
+                      backgroundColor: theme.bgSurface,
+                      border: `1px solid ${theme.success}`,
+                      borderRadius: 10,
+                      padding: '9px 12px',
+                      boxShadow: theme.shadow,
+                      fontSize: '0.74rem',
+                      lineHeight: 1.45,
+                      fontVariantNumeric: 'tabular-nums'
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: theme.success, display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <Radar size={13} /> Cobertura Antena DEE vs Rede (200 km)
+                    </div>
+                    <div style={{ color: theme.textPrimary, marginTop: 3 }}>
+                      DEE 1090 MHz: <strong>{deeComparison.deeCount}</strong> voos (máx{' '}
+                      <strong>{deeComparison.deeMaxKm} km</strong>)
+                    </div>
+                    <div style={{ color: theme.textSecondary }}>
+                      Rede ADS-B na área: <strong>{deeComparison.regionalNetCount}</strong> voos · Eficiência{' '}
+                      <strong style={{ color: theme.accent }}>{deeComparison.pct}%</strong>
+                    </div>
+                  </div>
+                )}
 
                 {selectedHex && (
                   <FlightDrawer
