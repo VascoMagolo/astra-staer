@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 // @ts-ignore
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import * as THREE from 'three';
-import { ArrowLeft, Compass, Eye, Globe, Layers, Plane, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, Compass, Eye, Globe, Layers, Plane, Radar, ZoomIn, ZoomOut } from 'lucide-react';
 import { AircraftEnrichedDetails, AircraftTelemetry } from '../../../shared/types';
 import { buildGreatCircleArc } from '../../../shared/radioMath';
 import { ThemeTokens, UiTheme } from '../theme';
@@ -48,10 +48,29 @@ const SATELLITE_STYLE: maplibregl.StyleSpecification = {
   ]
 };
 
-// Matrizes reutilizadas para eliminar alocações por frame a 60 FPS
+// Matrizes e vetores reutilizados para eliminar alocações por frame a 60 FPS
 const TMP_PROJ_MAT = new THREE.Matrix4();
 const TMP_LOCAL_MAT = new THREE.Matrix4();
 const TMP_SCALE_VEC = new THREE.Vector3();
+const TMP_VEC3 = new THREE.Vector3();
+
+interface Nearby3DAircraft {
+  hex: string;
+  callsign: string;
+  typeCode: string | null;
+  lat: number;
+  lon: number;
+  altM: number;
+  altFt: number;
+  relAltFt: number;
+  speedKt: number;
+  track: number;
+  vertRate: number;
+  distKm: number;
+  updatedAt: number;
+  family: ReturnType<typeof resolveAirframeFamily>['family'];
+  livery: ReturnType<typeof resolveAirlineLivery>;
+}
 
 export default function FlightSim3DView({
   aircraft,
@@ -77,8 +96,12 @@ export default function FlightSim3DView({
   const [cameraMode, setCameraMode] = useState<SimCameraMode>('chase');
   const [mapStyle, setMapStyle] = useState<SimMapStyle>('satellite');
   const [simZoom, setSimZoom] = useState<number>(14.6);
+  const [showNearbyPanel, setShowNearbyPanel] = useState<boolean>(false);
+  const [nearbyList, setNearbyList] = useState<Nearby3DAircraft[]>([]);
   const cameraModeRef = useRef<SimCameraMode>('chase');
   cameraModeRef.current = cameraMode;
+  const nearbyTrafficRef = useRef<Nearby3DAircraft[]>([]);
+  const nearbyLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const matchedAc =
     aircraft.find((a) => a.hex === selectedHex && typeof a.lat === 'number' && typeof a.lon === 'number') ||
@@ -139,6 +162,52 @@ export default function FlightSim3DView({
       updatedAt: Date.now()
     };
   }, [activeAc?.hex, activeAc?.lat, activeAc?.lon, activeAc?.altitude, activeAc?.track, activeAc?.speed, activeAc?.vert_rate]);
+
+  useEffect(() => {
+    if (!activeAc || typeof activeAc.lat !== 'number' || typeof activeAc.lon !== 'number') {
+      nearbyTrafficRef.current = [];
+      setNearbyList([]);
+      return;
+    }
+    const baseLat = activeAc.lat;
+    const baseLon = activeAc.lon;
+    const baseAltFt = typeof activeAc.altitude === 'number' ? activeAc.altitude : 10000;
+    const cosLat = Math.max(0.2, Math.cos((baseLat * Math.PI) / 180));
+    const now = Date.now();
+
+    const nearby: Nearby3DAircraft[] = [];
+    for (const a of aircraft) {
+      if (!a || a.hex === activeAc.hex || typeof a.lat !== 'number' || typeof a.lon !== 'number') continue;
+      const dLatKm = (a.lat - baseLat) * 111.32;
+      const dLonKm = (a.lon - baseLon) * 111.32 * cosLat;
+      const distKm = Math.hypot(dLatKm, dLonKm);
+      if (distKm > 90) continue;
+      const aAltFt = typeof a.altitude === 'number' ? a.altitude : 10000;
+      const fam = resolveAirframeFamily(a.type_code, a.model).family;
+      const liv = resolveAirlineLivery(a.callsign, a.operator, null);
+      nearby.push({
+        hex: a.hex,
+        callsign: a.callsign || a.hex.toUpperCase(),
+        typeCode: a.type_code || null,
+        lat: a.lat,
+        lon: a.lon,
+        altM: Math.max(40, aAltFt * 0.3048),
+        altFt: aAltFt,
+        relAltFt: Math.round(aAltFt - baseAltFt),
+        speedKt: typeof a.speed === 'number' ? a.speed : 0,
+        track: typeof a.track === 'number' ? a.track : 0,
+        vertRate: typeof a.vert_rate === 'number' ? a.vert_rate : 0,
+        distKm,
+        updatedAt: now,
+        family: fam,
+        livery: liv
+      });
+    }
+    nearby.sort((a, b) => a.distKm - b.distKm);
+    const topNearby = nearby.slice(0, 14);
+    nearbyTrafficRef.current = topNearby;
+    setNearbyList(topNearby);
+  }, [aircraft, activeAc?.hex, activeAc?.lat, activeAc?.lon, activeAc?.altitude]);
 
   const routeGeoRef = useRef<{
     flown: [number, number][];
@@ -309,6 +378,10 @@ export default function FlightSim3DView({
     let modelHolder: THREE.Group;
     let currentBuilt: { group: THREE.Group; rotors: THREE.Object3D[]; dispose: () => void } | null = null;
     let currentSpecKey = '';
+    const nearbyMeshes = new Map<
+      string,
+      { holder: THREE.Group; built: { group: THREE.Group; rotors: THREE.Object3D[]; dispose: () => void }; specKey: string }
+    >();
     let dropLine: THREE.Line;
     let groundRing: THREE.Mesh;
 
@@ -417,23 +490,113 @@ export default function FlightSim3DView({
           realMetersPerUnit,
           Math.min((minScreenPx / 17.5) * metersPerPx, realMetersPerUnit * maxRealMult)
         );
-        const modelScale = meterUnit * visualMetersPerUnit;
 
         const pitchAngle = Math.max(-0.26, Math.min(0.26, (pose.vertRate / 3500) * 0.22));
+        modelHolder.position.set(0, 0, 0);
+        modelHolder.scale.set(visualMetersPerUnit, visualMetersPerUnit, visualMetersPerUnit);
         modelHolder.rotation.set(pitchAngle, 0, (-pose.track * Math.PI) / 180, 'ZYX');
 
-        const groundDropLocalUnits = -visualHoverM / visualMetersPerUnit;
         const posAttr = dropLine.geometry.getAttribute('position') as THREE.BufferAttribute;
         posAttr.setXYZ(0, 0, 0, 0);
-        posAttr.setXYZ(1, 0, 0, groundDropLocalUnits);
+        posAttr.setXYZ(1, 0, 0, -visualHoverM);
         posAttr.needsUpdate = true;
-        groundRing.position.set(0, 0, groundDropLocalUnits + 0.05);
+        groundRing.scale.set(visualMetersPerUnit, visualMetersPerUnit, visualMetersPerUnit);
+        groundRing.position.set(0, 0, -visualHoverM + 0.5);
 
         TMP_PROJ_MAT.fromArray(options.defaultProjectionData.mainMatrix as any);
-        TMP_SCALE_VEC.set(modelScale, -modelScale, modelScale);
+        // Raiz do mundo 3D em metros reais centrada na aeronave principal (elimina perda de precisão float32 em close-up)
+        TMP_SCALE_VEC.set(meterUnit, -meterUnit, meterUnit);
         TMP_LOCAL_MAT.makeTranslation(origin.x, origin.y, origin.z).scale(TMP_SCALE_VEC);
-
         threeCamera.projectionMatrix.copy(TMP_PROJ_MAT).multiply(TMP_LOCAL_MAT);
+
+        // Sincroniza e anima até 14 aeronaves próximas (< 90 km) em tempo real a 60 FPS
+        const activeNearby = nearbyTrafficRef.current;
+        const keepHexes = new Set(activeNearby.map((n) => n.hex));
+        for (const [hex, slot] of nearbyMeshes.entries()) {
+          if (!keepHexes.has(hex)) {
+            threeScene.remove(slot.holder);
+            slot.built.dispose();
+            nearbyMeshes.delete(hex);
+          }
+        }
+
+        const heightScale = Math.min(1, visualHoverM / Math.max(50, aglRealM));
+        const nowMs = Date.now();
+        const canvasW = canvas.clientWidth || containerRef.current?.clientWidth || 1280;
+        const canvasH = canvas.clientHeight || containerRef.current?.clientHeight || 720;
+
+        for (const n of activeNearby) {
+          const specKey = `${n.family}:${n.livery.id}:${n.livery.wordmark}`;
+          let slot = nearbyMeshes.get(n.hex);
+          if (!slot || slot.specKey !== specKey) {
+            if (slot) {
+              threeScene.remove(slot.holder);
+              slot.built.dispose();
+            }
+            const holder = new THREE.Group();
+            const built = buildDetailedAircraftMesh(n.family, n.livery);
+            holder.add(built.group);
+            threeScene.add(holder);
+            slot = { holder, built, specKey };
+            nearbyMeshes.set(n.hex, slot);
+          }
+
+          if (slot.built.rotors.length > 0) {
+            for (const rot of slot.built.rotors) {
+              if (n.family === 'helicopter') rot.rotation.z += 0.25;
+              else rot.rotation.y += 0.35;
+            }
+          }
+
+          const nDtSec = Math.min(7, Math.max(0, (nowMs - n.updatedAt) / 1000));
+          let nLat = n.lat;
+          let nLon = n.lon;
+          if (n.speedKt > 45) {
+            const distKm = n.speedKt * 1.852 * (nDtSec / 3600);
+            const rad = (n.track * Math.PI) / 180;
+            nLat += (distKm / 111.32) * Math.cos(rad);
+            nLon += (distKm / (111.32 * Math.max(0.2, Math.cos((nLat * Math.PI) / 180)))) * Math.sin(rad);
+          }
+          const nRealAltM = Math.max(40, n.altM + (n.vertRate * 0.3048 * nDtSec) / 60);
+          let nTerrainM = 0;
+          try {
+            nTerrainM = Math.max(0, (map as any).queryTerrainElevation?.([nLon, nLat]) || 0);
+          } catch {}
+          const nVisualAltM = Math.max(
+            nTerrainM + 8,
+            visualAltM + Math.max(-tileMeters * 0.35, Math.min(tileMeters * 0.45, (nRealAltM - pose.altM) * heightScale))
+          );
+
+          const nOrigin = maplibregl.MercatorCoordinate.fromLngLat([nLon, nLat], nVisualAltM);
+          const dx = (nOrigin.x - origin.x) / meterUnit;
+          const dy = -(nOrigin.y - origin.y) / meterUnit;
+          const dz = (nOrigin.z - origin.z) / meterUnit;
+
+          const distM = Math.hypot(dx, dy, dz);
+          const nScale = visualMetersPerUnit * (distM > 1400 ? Math.min(2.6, 1 + (distM - 1400) / 7500) : 1);
+          const nPitch = Math.max(-0.26, Math.min(0.26, (n.vertRate / 3500) * 0.22));
+          slot.holder.position.set(dx, dy, dz);
+          slot.holder.scale.set(nScale, nScale, nScale);
+          slot.holder.rotation.set(nPitch, 0, (-n.track * Math.PI) / 180, 'ZYX');
+
+          const labelEl = nearbyLabelRefs.current[n.hex];
+          if (labelEl) {
+            TMP_VEC3.set(dx, dy, dz).applyMatrix4(threeCamera.projectionMatrix);
+            const inFront = TMP_VEC3.z >= -1 && TMP_VEC3.z <= 1;
+            const inFrame = Math.abs(TMP_VEC3.x) <= 0.94 && Math.abs(TMP_VEC3.y) <= 0.9;
+            if (inFront && inFrame) {
+              const sx = Math.round((0.5 + TMP_VEC3.x * 0.5) * canvasW);
+              const sy = Math.round((0.5 - TMP_VEC3.y * 0.5) * canvasH);
+              labelEl.style.transform = `translate3d(${sx}px, ${sy - 16}px, 0) translate(-50%, -100%)`;
+              labelEl.style.opacity = '1';
+              labelEl.style.pointerEvents = 'auto';
+            } else {
+              labelEl.style.opacity = '0';
+              labelEl.style.pointerEvents = 'none';
+            }
+          }
+        }
+
         threeRenderer.resetState();
         threeRenderer.render(threeScene, threeCamera);
         map.triggerRepaint();
@@ -592,6 +755,10 @@ export default function FlightSim3DView({
       if (userGestureTimerRef.current) window.clearTimeout(userGestureTimerRef.current);
       styleReadyRef.current = false;
       if (currentBuilt) currentBuilt.dispose();
+      for (const slot of nearbyMeshes.values()) {
+        slot.built.dispose();
+      }
+      nearbyMeshes.clear();
       try {
         map.remove();
       } catch {}
@@ -640,6 +807,53 @@ export default function FlightSim3DView({
   return (
     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', backgroundColor: '#0b1220' }}>
       <div ref={containerRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
+
+      {/* ETIQUETAS 3D FLUTUANTES SOBRE AVIÕES PRÓXIMOS (< 90 KM) EM TEMPO REAL */}
+      <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 12, overflow: 'hidden' }}>
+        {nearbyList.map((n) => (
+          <button
+            key={n.hex}
+            ref={(el) => {
+              if (el) nearbyLabelRefs.current[n.hex] = el;
+              else delete nearbyLabelRefs.current[n.hex];
+            }}
+            onClick={() => {
+              orbitBearingOffsetRef.current = 0;
+              orbitPitchRef.current = null;
+              freePanModeRef.current = false;
+              onSelectAircraft(n.hex);
+            }}
+            title={`Mudar simulação para ${n.callsign} (${n.distKm.toFixed(1)} km)`}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              opacity: 0,
+              pointerEvents: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '3px 7px',
+              borderRadius: 6,
+              border: `1px solid ${theme.accent}`,
+              backgroundColor: 'rgba(15, 23, 42, 0.84)',
+              color: '#f8fafc',
+              fontSize: '0.66rem',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.45)'
+            }}
+          >
+            <span style={{ color: '#38bdf8' }}>✈</span>
+            <span>{n.callsign}</span>
+            <span style={{ color: '#94a3b8', fontWeight: 600 }}>{n.distKm.toFixed(1)}km</span>
+            <span style={{ color: n.relAltFt > 250 ? '#34a853' : n.relAltFt < -250 ? '#fbbc04' : '#38bdf8' }}>
+              {Math.abs(n.relAltFt) <= 250 ? '=' : n.relAltFt > 0 ? `+${n.relAltFt}ft` : `${n.relAltFt}ft`}
+            </span>
+          </button>
+        ))}
+      </div>
 
       {/* BARRA SUPERIOR RESPONSIVA (DESKTOP + MOBILE) */}
       <div
@@ -788,6 +1002,29 @@ export default function FlightSim3DView({
             {mapStyle === 'satellite' ? 'Satélite 3D' : 'Edifícios 3D'}
           </button>
 
+          <button
+            id="staer-sim3d-nearby-btn"
+            onClick={() => setShowNearbyPanel((v) => !v)}
+            title="Ver aviões próximos (< 90 km) em tempo real"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '6px 10px',
+              borderRadius: 8,
+              border: `1px solid ${showNearbyPanel ? theme.accent : theme.border}`,
+              backgroundColor: showNearbyPanel ? theme.accentSoft : theme.bgSurface,
+              color: showNearbyPanel ? theme.accent : theme.textPrimary,
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              boxShadow: theme.shadow
+            }}
+          >
+            <Radar size={13} color={theme.accent} />
+            Próximos ({nearbyList.length})
+          </button>
+
           {/* CONTROLOS DIRETOS DE ZOOM CLOSE-UP (PARA PC E TOUCH MOBILE) */}
           <div
             style={{
@@ -843,6 +1080,87 @@ export default function FlightSim3DView({
           </div>
         </div>
       </div>
+
+      {/* LISTA DE TRÁFEGO PRÓXIMO EM TEMPO REAL (< 90 KM) */}
+      {showNearbyPanel && (
+        <div
+          id="staer-sim3d-nearby-panel"
+          style={{
+            position: 'absolute',
+            top: typeof window !== 'undefined' && window.innerWidth < 720 ? 116 : 52,
+            right: 10,
+            width: 'min(272px, calc(100% - 20px))',
+            maxHeight: 230,
+            overflowY: 'auto',
+            zIndex: 25,
+            backgroundColor: theme.bgSurface,
+            border: `1px solid ${theme.border}`,
+            borderRadius: 10,
+            padding: 8,
+            boxShadow: theme.shadow
+          }}
+        >
+          <div style={{ fontSize: '0.68rem', fontWeight: 700, color: theme.textMuted, marginBottom: 6 }}>
+            Tráfego Próximo (&lt; 90 km) · Clique para seguir
+          </div>
+          {nearbyList.length === 0 ? (
+            <div style={{ fontSize: '0.72rem', color: theme.textSecondary, padding: '6px 2px' }}>
+              Sem outros voos registados num raio de 90 km neste momento.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {nearbyList.map((n) => (
+                <button
+                  key={n.hex}
+                  onClick={() => {
+                    orbitBearingOffsetRef.current = 0;
+                    orbitPitchRef.current = null;
+                    freePanModeRef.current = false;
+                    setShowNearbyPanel(false);
+                    onSelectAircraft(n.hex);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 8,
+                    border: `1px solid ${theme.border}`,
+                    backgroundColor: theme.bgElevated,
+                    color: theme.textPrimary,
+                    fontSize: '0.72rem',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700 }}>
+                      {n.callsign}
+                      {n.typeCode ? ` · ${n.typeCode}` : ''}
+                    </div>
+                    <div style={{ fontSize: '0.65rem', color: theme.textSecondary }}>
+                      {n.altFt.toLocaleString()} ft · {n.speedKt} kt
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                    <div style={{ fontWeight: 700, color: theme.accent }}>{n.distKm.toFixed(1)} km</div>
+                    <div
+                      style={{
+                        fontSize: '0.65rem',
+                        fontWeight: 600,
+                        color: n.relAltFt > 250 ? theme.success : n.relAltFt < -250 ? theme.warning : theme.textSecondary
+                      }}
+                    >
+                      {Math.abs(n.relAltFt) <= 250 ? 'Mesmo nível' : n.relAltFt > 0 ? `▲ +${n.relAltFt} ft` : `▼ ${n.relAltFt} ft`}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* INSTRUMENTOS DE SIMULAÇÃO + MODELO/FOTO REAL (POSICIONADO BEM ACIMA DA BORDA INFERIOR) */}
       {activeAc && (
