@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+// @ts-ignore
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import * as THREE from 'three';
 import { ArrowLeft, Compass, Eye, Globe, Layers, Plane } from 'lucide-react';
 import { AircraftEnrichedDetails, AircraftTelemetry } from '../../../shared/types';
@@ -132,17 +134,26 @@ export default function FlightSim3DView({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const styleReadyRef = useRef(false);
+  const lastValidAcRef = useRef<AircraftTelemetry | null>(null);
+  const styleInitializedRef = useRef(false);
 
   const [cameraMode, setCameraMode] = useState<SimCameraMode>('chase');
   const [mapStyle, setMapStyle] = useState<SimMapStyle>('satellite');
   const cameraModeRef = useRef<SimCameraMode>('chase');
   cameraModeRef.current = cameraMode;
 
-  const activeAc =
+  const matchedAc =
     aircraft.find((a) => a.hex === selectedHex && typeof a.lat === 'number' && typeof a.lon === 'number') ||
+    (selectedHex && lastValidAcRef.current?.hex === selectedHex ? lastValidAcRef.current : null) ||
     aircraft.find((a) => typeof a.lat === 'number' && typeof a.lon === 'number' && (a.speed ?? 0) > 100) ||
     aircraft.find((a) => typeof a.lat === 'number' && typeof a.lon === 'number') ||
+    lastValidAcRef.current ||
     null;
+
+  if (matchedAc) {
+    lastValidAcRef.current = matchedAc;
+  }
+  const activeAc = matchedAc;
 
   // Estado live para interpolação suave 60 FPS do modelo e da câmara
   const simStateRef = useRef<{
@@ -243,6 +254,10 @@ export default function FlightSim3DView({
       return { lat, lon, altM, track: st.track, vertRate: st.vertRate };
     };
 
+    try {
+      maplibregl.setWorkerUrl(maplibreWorkerUrl);
+    } catch {}
+
     const initPose = getInterpolatedPose();
     const map = new maplibregl.Map({
       container: containerRef.current,
@@ -293,7 +308,7 @@ export default function FlightSim3DView({
         threeScene.add(dropLine);
 
         groundRing = new THREE.Mesh(
-          new THREE.RingGeometry(4.5, 6.5, 28),
+          new THREE.RingGeometry(2.0, 3.0, 28),
           new THREE.MeshBasicMaterial({ color: 0xfbbc04, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
         );
         threeScene.add(groundRing);
@@ -307,12 +322,17 @@ export default function FlightSim3DView({
       },
       render(_gl, options) {
         if (!threeRenderer || !threeScene || !threeCamera || !jetMesh) return;
+        const isCockpit = cameraModeRef.current === 'cockpit';
+        jetMesh.visible = !isCockpit;
+        dropLine.visible = !isCockpit;
+        groundRing.visible = !isCockpit;
+
         const pose = getInterpolatedPose();
         const origin = maplibregl.MercatorCoordinate.fromLngLat([pose.lon, pose.lat], pose.altM);
         const meterUnit = origin.meterInMercatorCoordinateUnits();
-        // Escala visual proporcional ao zoom atual para o jato ficar sempre nítido em cruzeiro ou aproximação
+        // Escala proporcional e realista face às pistas, relevo e mapa ao redor
         const currentZoom = map.getZoom();
-        const visualMetersPerModelUnit = Math.max(4, Math.min(95, 1600 / Math.pow(2, currentZoom - 8)));
+        const visualMetersPerModelUnit = Math.max(1.5, Math.min(20, 320 / Math.pow(2, currentZoom - 8)));
         const modelScale = meterUnit * visualMetersPerModelUnit;
 
         const pitchAngle = Math.max(-0.26, Math.min(0.26, (pose.vertRate / 3500) * 0.22));
@@ -484,6 +504,10 @@ export default function FlightSim3DView({
 
   // Alterna entre Satélite 3D (Esri) e Mapa Urbano 3D (OpenFreeMap Liberty)
   useEffect(() => {
+    if (!styleInitializedRef.current) {
+      styleInitializedRef.current = true;
+      return;
+    }
     const map = mapRef.current;
     if (!map) return;
     styleReadyRef.current = false;
@@ -502,8 +526,8 @@ export default function FlightSim3DView({
   const spdKt = typeof activeAc?.speed === 'number' ? activeAc.speed : null;
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', backgroundColor: '#0b1220' }}>
-      <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', backgroundColor: '#0b1220' }}>
+      <div ref={containerRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
 
       {/* BARRA SUPERIOR DO SIMULADOR 3D */}
       <div
@@ -633,24 +657,25 @@ export default function FlightSim3DView({
         </div>
       </div>
 
-      {/* INSTRUMENTOS DE SIMULAÇÃO INFERIORES */}
+      {/* INSTRUMENTOS DE SIMULAÇÃO INFERIORES (COM FOLGA SEGURA PARA NÃO CORTAR) */}
       {activeAc && (
         <div
           style={{
             position: 'absolute',
-            bottom: 16,
-            left: '50%',
-            transform: 'translateX(-50%)',
+            bottom: 20,
+            left: 14,
+            right: 60,
+            maxWidth: 740,
+            margin: '0 auto',
             zIndex: 20,
-            width: 'min(760px, calc(100% - 28px))',
             backgroundColor: theme.bgSurface,
             border: `1px solid ${theme.border}`,
             borderRadius: 12,
-            padding: '12px 16px',
+            padding: '10px 14px',
             boxShadow: theme.shadow,
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
-            gap: 10
+            gap: 8
           }}
         >
           <div>

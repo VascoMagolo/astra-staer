@@ -1612,7 +1612,7 @@ export default function App(): JSX.Element {
           )}
 
           {activeView === 'sim3d' && (
-            <div style={{ flex: 1, position: 'relative' }}>
+            <div style={{ flex: 1, position: 'relative', minHeight: 0, overflow: 'hidden' }}>
               <Suspense
                 fallback={
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: theme.textSecondary }}>
@@ -1634,7 +1634,7 @@ export default function App(): JSX.Element {
           )}
 
           {activeView === 'radar3d' && (
-            <div style={{ flex: 1, position: 'relative' }}>
+            <div style={{ flex: 1, position: 'relative', minHeight: 0, overflow: 'hidden' }}>
               <Suspense
                 fallback={
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: theme.textSecondary }}>
