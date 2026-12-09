@@ -217,10 +217,12 @@ export default function FlightSim3DView({
       pitchWithRotate: true,
       touchPitch: true,
       centerClampedToGround: false,
+      attributionControl: false,
       antialias: true
     } as any);
     mapRef.current = map;
     try {
+      map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
       (map as any).setCenterClampedToGround?.(false);
       (map.dragRotate as any)?.enable?.({ around: 'center', movement: 'linear' });
     } catch {}
@@ -393,17 +395,25 @@ export default function FlightSim3DView({
         try {
           terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
         } catch {}
-        // Mantém o avião sempre visível acima do terreno real em QUALQUER zoom (z6..z19) e altitude
-        const aglRealM = Math.max(40, pose.altM - terrainElevM);
-        const visualHoverM = pose.altM <= 15 ? 2 : Math.max(24, Math.min(aglRealM, tileMeters * 0.22));
+        // Elevação visual proporcional à altitude real acima do terreno (AGL)
+        const aglRealM = Math.max(15, pose.altM - terrainElevM);
+        const altRatio = Math.min(1, Math.max(0, aglRealM / 11500));
+        const maxHoverForZoom = tileMeters * (0.14 + 0.48 * Math.pow(altRatio, 0.72));
+        const visualHoverM = pose.altM <= 15 ? 3 : Math.max(12, Math.min(aglRealM, maxHoverForZoom));
         const visualAltM = terrainElevM + visualHoverM;
         const origin = maplibregl.MercatorCoordinate.fromLngLat([pose.lon, pose.lat], visualAltM);
         const meterUnit = origin.meterInMercatorCoordinateUnits();
 
-        // Escala adaptativa por píxeis no ecrã: legível de longe e grande em close-up z15–18.8
+        // Escala proporcional face ao mapa (~37m em zoom próximo 1:1; compacta e legível ao afastar)
         const metersPerPx = tileMeters / 512;
-        const targetScreenPx = Math.min(520, Math.max(105, 130 * Math.pow(1.42, currentZoom - 13)));
-        const visualMetersPerUnit = Math.max(0.8, (targetScreenPx / 17.5) * metersPerPx);
+        const realMetersPerUnit = 2.1;
+        const maxReadablePx = currentZoom >= 17 ? 145 : currentZoom >= 15.5 ? 110 : 86;
+        const minScreenPx = Math.max(44, Math.min(maxReadablePx, 44 + (currentZoom - 9) * 8));
+        const maxRealMult = currentZoom >= 17.5 ? 1.18 : currentZoom >= 16.5 ? 1.45 : currentZoom >= 15.5 ? 2.2 : 16;
+        const visualMetersPerUnit = Math.max(
+          realMetersPerUnit,
+          Math.min((minScreenPx / 17.5) * metersPerPx, realMetersPerUnit * maxRealMult)
+        );
         const modelScale = meterUnit * visualMetersPerUnit;
 
         const pitchAngle = Math.max(-0.26, Math.min(0.26, (pose.vertRate / 3500) * 0.22));
@@ -536,9 +546,11 @@ export default function FlightSim3DView({
       try {
         terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
       } catch {}
-      const aglRealM = Math.max(40, pose.altM - terrainElevM);
-      const visualHoverM = pose.altM <= 15 ? 2 : Math.max(24, Math.min(aglRealM, tileMeters * 0.22));
-      const cameraElevM = terrainElevM + visualHoverM * 0.86;
+      const aglRealM = Math.max(15, pose.altM - terrainElevM);
+      const altRatio = Math.min(1, Math.max(0, aglRealM / 11500));
+      const maxHoverForZoom = tileMeters * (0.14 + 0.48 * Math.pow(altRatio, 0.72));
+      const visualHoverM = pose.altM <= 15 ? 3 : Math.max(12, Math.min(aglRealM, maxHoverForZoom));
+      const cameraElevM = terrainElevM + visualHoverM * 0.9;
       let targetLon = pose.lon;
       let targetLat = pose.lat;
 
@@ -829,22 +841,24 @@ export default function FlightSim3DView({
         </div>
       </div>
 
-      {/* INSTRUMENTOS DE SIMULAÇÃO + MODELO/FOTO REAL (POSICIONADO MAIS ACIMA PARA NUNCA CORTAR) */}
+      {/* INSTRUMENTOS DE SIMULAÇÃO + MODELO/FOTO REAL (POSICIONADO BEM ACIMA DA BORDA INFERIOR) */}
       {activeAc && (
         <div
           id="staer-sim3d-hud"
           style={{
             position: 'absolute',
-            bottom: 'calc(44px + env(safe-area-inset-bottom, 0px))',
+            bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
             left: 10,
             right: 10,
-            maxWidth: 'min(820px, calc(100% - 20px))',
+            maxWidth: 'min(760px, calc(100% - 20px))',
+            maxHeight: '38%',
+            overflowY: 'auto',
             margin: '0 auto',
             zIndex: 20,
             backgroundColor: theme.bgSurface,
             border: `1px solid ${theme.border}`,
             borderRadius: 12,
-            padding: '9px 12px',
+            padding: '8px 12px',
             boxShadow: theme.shadow,
             display: 'flex',
             alignItems: 'center',
@@ -857,8 +871,8 @@ export default function FlightSim3DView({
               src={photoUrl}
               alt={activeAc.callsign || activeAc.hex}
               style={{
-                width: 78,
-                height: 48,
+                width: 68,
+                height: 44,
                 objectFit: 'cover',
                 borderRadius: 8,
                 border: `1px solid ${theme.border}`,
@@ -870,9 +884,9 @@ export default function FlightSim3DView({
           <div
             style={{
               flex: 1,
-              minWidth: 220,
+              minWidth: 0,
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(98px, 1fr))',
               gap: 8
             }}
           >

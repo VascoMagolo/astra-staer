@@ -609,8 +609,8 @@ export default function App(): JSX.Element {
       style={{
         display: 'flex',
         flexDirection: 'column',
-        width: '100vw',
-        height: '100dvh',
+        width: '100%',
+        height: '100%',
         backgroundColor: theme.bgApp,
         color: theme.textPrimary,
         overflow: 'hidden'
