@@ -698,41 +698,52 @@ export function buildDetailedAircraftMesh(
 
   const fuseTex = makeCurvedFuselageTexture(livery);
   textures.push(fuseTex);
-  const hullMat = trackMat(new THREE.MeshStandardMaterial({ map: fuseTex, metalness: 0.18, roughness: 0.36 }));
-  const plainFuseMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.fuselageHex, metalness: 0.2, roughness: 0.36 }));
-  const wingMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.28, roughness: 0.38 }));
-  const engineMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.engineHex, metalness: 0.32, roughness: 0.36 }));
-  const wingletMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.wingletHex, metalness: 0.24, roughness: 0.4 }));
-  const darkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.55, roughness: 0.25 }));
+  const hullMat = trackMat(new THREE.MeshStandardMaterial({ map: fuseTex, metalness: 0.16, roughness: 0.34 }));
+  const plainFuseMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.fuselageHex, metalness: 0.18, roughness: 0.34 }));
+  const wingMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.24, roughness: 0.36 }));
+  const pylonMat = trackMat(new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.25, roughness: 0.4 }));
+  const engineMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.engineHex, metalness: 0.32, roughness: 0.34 }));
+  const wingletMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.wingletHex, metalness: 0.22, roughness: 0.38 }));
+  const darkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.65, roughness: 0.22 }));
 
   const tailTex = makeTailTexture(livery.tailHex, livery.tailAccentHex, livery.tailCode, livery.id === 'ryanair');
   textures.push(tailTex);
-  const tailMat = trackMat(new THREE.MeshStandardMaterial({ map: tailTex, metalness: 0.15, roughness: 0.45 }));
+  const tailMat = trackMat(new THREE.MeshStandardMaterial({ map: tailTex, metalness: 0.14, roughness: 0.42 }));
 
   if (family === 'helicopter') {
-    const cabin = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(2.1, 16, 12)), tailMat);
-    cabin.scale.set(0.85, 1.45, 0.9);
+    const cabin = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(2.1, 22, 16)), tailMat);
+    cabin.scale.set(0.84, 1.55, 0.88);
     group.add(cabin);
 
-    const glass = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(1.45, 12, 10)), darkMat);
-    glass.position.set(0, 1.1, 0.2);
+    const glass = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(1.42, 18, 12)), darkMat);
+    glass.scale.set(0.95, 1.1, 0.85);
+    glass.position.set(0, 1.15, 0.16);
     group.add(glass);
 
-    const boom = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.42, 6.5, 10)), plainFuseMat);
-    boom.position.set(0, -4.4, 0.35);
+    const boom = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.44, 6.6, 14)), plainFuseMat);
+    boom.position.set(0, -4.4, 0.32);
     group.add(boom);
+
+    const hFin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.2, 0.55, 0.12)), wingletMat);
+    hFin.position.set(0, -6.5, 0.35);
+    group.add(hFin);
+
+    const vFin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.9, 1.45)), tailMat);
+    vFin.position.set(0, -7.4, 0.85);
+    vFin.rotation.x = -0.3;
+    group.add(vFin);
 
     const rotorHub = new THREE.Group();
     rotorHub.position.set(0, 0.2, 2.0);
-    const blade1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(11.5, 0.45, 0.08)), darkMat);
-    const blade2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 11.5, 0.08)), darkMat);
+    const blade1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(11.5, 0.36, 0.06)), darkMat);
+    const blade2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 11.5, 0.06)), darkMat);
     rotorHub.add(blade1, blade2);
     group.add(rotorHub);
     rotors.push(rotorHub);
 
-    [-1.1, 1.1].forEach((x) => {
-      const skid = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.12, 4.4, 8)), darkMat);
-      skid.position.set(x, 0.1, -1.8);
+    [-1.05, 1.05].forEach((x) => {
+      const skid = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.1, 0.1, 4.4, 10)), darkMat);
+      skid.position.set(x, 0.1, -1.75);
       group.add(skid);
     });
 
@@ -757,124 +768,268 @@ export function buildDetailedAircraftMesh(
   const r = isWide ? 1.44 : isTTail ? 0.88 : isProp ? 0.78 : 1.08;
   const fLen = isWide ? 16.5 : isProp ? 9.5 : 13.4;
   const halfLen = fLen / 2;
-  const wingSpanHalf = isWide ? 11.2 : isProp ? 7.6 : 8.6;
-  const wingChord = isWide ? 3.2 : isProp ? 1.9 : 2.55;
-  const sweep = isProp ? 0.04 : isWide ? 0.34 : 0.28;
+  const wingSpanHalf = isWide ? 11.6 : isProp ? 7.8 : 9.0;
+  const rootChord = isWide ? 3.8 : isProp ? 2.05 : 3.0;
+  const tipChord = isWide ? 1.05 : isProp ? 0.9 : 0.88;
+  const tipSweepBack = isProp ? 0.45 : isWide ? 4.4 : 3.45;
+  const dihedralRad = isProp ? 0.025 : 0.065;
 
-  // Fuselagem curva com textura integrada diretamente no casco (sem planos salientes!)
-  const fuselage = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r, r * 0.96, fLen, 24)), hullMat);
+  // Fuselagem curva com textura envolvente diretamente no casco (32 segmentos para silhueta lisa)
+  const fuselage = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r, r * 0.96, fLen, 32)), hullMat);
   group.add(fuselage);
 
-  // Corcova superior caraterística do Boeing 747
+  // Carenagem ventral aerodinâmica da caixa central das asas
+  const bellyFairing = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r * 1.04, 20, 14)), plainFuseMat);
+  bellyFairing.scale.set(1.06, 2.9, 0.55);
+  bellyFairing.position.set(0, -0.35, -r * 0.48);
+  group.add(bellyFairing);
+
+  // Corcova superior caraterística do Boeing 747 com proa arredondada
   if (is747) {
-    const hump = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r * 0.72, r * 0.84, fLen * 0.42, 16)), plainFuseMat);
-    hump.position.set(0, halfLen * 0.46, r * 0.56);
+    const hump = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r * 0.88, 22, 16)), plainFuseMat);
+    hump.scale.set(0.86, 3.3, 0.78);
+    hump.position.set(0, halfLen * 0.44, r * 0.48);
     group.add(hump);
   }
 
-  // Nariz aerodinâmico (+Y) + para-brisas do cockpit
-  const noseLen = isBoeing ? 3.9 : 3.5;
-  const nose = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(r, noseLen, 20)), plainFuseMat);
-  nose.position.set(0, halfLen + noseLen / 2, 0);
+  // Nariz ogiva arredondado via LatheGeometry (+Y) em vez de cone pontiagudo
+  const noseLen = isBoeing ? 3.85 : 3.45;
+  const nosePts: THREE.Vector2[] = [];
+  for (let i = 0; i <= 12; i++) {
+    const t = i / 12;
+    const rad = t === 1 ? 0.02 : r * Math.pow(Math.max(0.001, 1 - Math.pow(t, 1.85)), 0.54);
+    nosePts.push(new THREE.Vector2(rad, t * noseLen));
+  }
+  const noseGeo = trackGeo(new THREE.LatheGeometry(nosePts, 28));
+  const nose = new THREE.Mesh(noseGeo, plainFuseMat);
+  nose.position.set(0, halfLen - 0.02, 0);
   group.add(nose);
 
-  const cockpit = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(r * 1.12, noseLen * 0.42, r * 0.65)), darkMat);
-  cockpit.position.set(0, halfLen + noseLen * 0.25, r * 0.62);
-  group.add(cockpit);
+  // Para-brisas curvo embutido no contorno do nariz (sem caixa preta saliente)
+  const cockpitVisor = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r * 0.78, 20, 12)), darkMat);
+  cockpitVisor.scale.set(1.02, 0.95, 0.48);
+  cockpitVisor.position.set(0, halfLen + noseLen * 0.25, r * 0.45);
+  cockpitVisor.rotation.x = 0.28;
+  group.add(cockpitVisor);
 
-  // Cone de cauda (-Y)
-  const tailCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(r * 0.96, 3.6, 18)), plainFuseMat);
-  tailCone.rotation.z = Math.PI;
-  tailCone.position.set(0, -halfLen - 1.8, 0.15);
+  // Cone de cauda ogiva suavizado (-Y) com ligeira elevação em direção à APU (y crescente para normais exteriores)
+  const tailLen = 3.8;
+  const tailPts: THREE.Vector2[] = [];
+  for (let i = 10; i >= 0; i--) {
+    const t = i / 10;
+    const rad = r * 0.96 * Math.pow(1 - t * 0.84, 0.78);
+    tailPts.push(new THREE.Vector2(rad, -t * tailLen));
+  }
+  const tailConeGeo = trackGeo(new THREE.LatheGeometry(tailPts, 24));
+  const tailCone = new THREE.Mesh(tailConeGeo, plainFuseMat);
+  tailCone.position.set(0, -halfLen + 0.04, 0.16);
+  tailCone.rotation.x = 0.055;
   group.add(tailCone);
 
-  // Asas principais em flecha
-  const wingZ = isProp ? r * 0.85 : -r * 0.22;
-  const leftWing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wingSpanHalf, wingChord, 0.26)), wingMat);
-  leftWing.position.set(-wingSpanHalf * 0.52, -0.2, wingZ);
-  leftWing.rotation.z = sweep;
+  // Helper para criar superfícies aerodinâmicas afiladas com bordo arredondado (ExtrudeGeometry)
+  const makeSweptWingGeo = (side: 1 | -1, span: number, rChord: number, tChord: number, sweepBack: number, thick: number) => {
+    const shape = new THREE.Shape();
+    const x0 = side * (r * 0.45);
+    const x1 = side * span;
+    const lead0 = 1.2;
+    const trail0 = lead0 - rChord;
+    const lead1 = lead0 - sweepBack;
+    const trail1 = lead1 - tChord;
+    shape.moveTo(x0, lead0);
+    if (side === 1) {
+      shape.lineTo(x1, lead1);
+      shape.lineTo(x1, trail1);
+      shape.lineTo(x0, trail0);
+    } else {
+      shape.lineTo(x0, trail0);
+      shape.lineTo(x1, trail1);
+      shape.lineTo(x1, lead1);
+    }
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: thick,
+      bevelEnabled: true,
+      bevelThickness: thick * 0.45,
+      bevelSize: 0.11,
+      bevelSegments: 2
+    });
+    geo.translate(0, 0, -thick * 0.5);
+    return trackGeo(geo);
+  };
+
+  // Asas principais em flecha afilada com diedro real
+  const wingZ = isProp ? r * 0.82 : -r * 0.24;
+  const leftWing = new THREE.Mesh(makeSweptWingGeo(-1, wingSpanHalf, rootChord, tipChord, tipSweepBack, 0.16), wingMat);
+  leftWing.position.set(0, -0.35, wingZ);
+  leftWing.rotation.y = -dihedralRad;
   group.add(leftWing);
 
-  const rightWing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wingSpanHalf, wingChord, 0.26)), wingMat);
-  rightWing.position.set(wingSpanHalf * 0.52, -0.2, wingZ);
-  rightWing.rotation.z = -sweep;
+  const rightWing = new THREE.Mesh(makeSweptWingGeo(1, wingSpanHalf, rootChord, tipChord, tipSweepBack, 0.16), wingMat);
+  rightWing.position.set(0, -0.35, wingZ);
+  rightWing.rotation.y = dihedralRad;
   group.add(rightWing);
 
+  const tipX = wingSpanHalf * 0.99;
+  const tipMidY = -0.35 + (1.2 - tipSweepBack - tipChord * 0.5);
+  const tipZ = wingZ + Math.sin(dihedralRad) * wingSpanHalf;
+
+  // Winglets/Sharklets afilados e inclinados para fora
   if (!isProp) {
-    const tipX = wingSpanHalf * 0.96;
-    const tipY = -0.2 - wingSpanHalf * 0.45 * Math.sin(sweep);
+    const wlShape = new THREE.Shape();
+    wlShape.moveTo(0.45, 0);
+    wlShape.lineTo(0.05, 1.38);
+    wlShape.lineTo(-0.36, 1.38);
+    wlShape.lineTo(-0.45, 0);
+    wlShape.closePath();
+    const wlGeo = new THREE.ExtrudeGeometry(wlShape, {
+      depth: 0.06,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.04,
+      bevelSegments: 2
+    });
+    wlGeo.translate(0, 0, -0.03);
+    wlGeo.rotateX(Math.PI / 2);
+    wlGeo.rotateZ(Math.PI / 2);
+    trackGeo(wlGeo);
+
     [-1, 1].forEach((side) => {
-      const upperWl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 1.05, 1.35)), wingletMat);
-      upperWl.position.set(side * tipX, tipY, wingZ + 0.65);
-      upperWl.rotation.y = side * 0.25;
+      const upperWl = new THREE.Mesh(wlGeo, wingletMat);
+      upperWl.position.set(side * tipX, tipMidY, tipZ - 0.05);
+      upperWl.rotation.y = side * 0.24;
       group.add(upperWl);
+
       if (isBoeing) {
-        const lowerWl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.75, 0.75)), wingletMat);
-        lowerWl.position.set(side * tipX, tipY - 0.15, wingZ - 0.35);
-        lowerWl.rotation.y = -side * 0.25;
+        const lowerWl = new THREE.Mesh(wlGeo, wingletMat);
+        lowerWl.scale.set(0.85, 0.72, -0.58);
+        lowerWl.position.set(side * tipX, tipMidY - 0.08, tipZ - 0.04);
+        lowerWl.rotation.y = -side * 0.24;
         group.add(lowerWl);
       }
     });
   }
 
-  // Motores (4 em quadrimotores/B747, traseiros em cauda T, hélices em turboélices ou 2 turbofans)
-  const engR = isWide ? 0.75 : isProp ? 0.38 : 0.54;
+  // Motores com nacela aerodinâmica (LatheGeometry) + pilone até à asa
+  const engR = isWide ? 0.76 : isProp ? 0.38 : 0.55;
   const engPositions: Array<[number, number, number]> = isQuad
     ? [
-        [-3.4, 0.7, wingZ - 0.65],
-        [3.4, 0.7, wingZ - 0.65],
-        [-6.6, -0.5, wingZ - 0.58],
-        [6.6, -0.5, wingZ - 0.58]
+        [-3.5, 0.45, wingZ - 0.48],
+        [3.5, 0.45, wingZ - 0.48],
+        [-6.8, -0.85, wingZ - 0.3],
+        [6.8, -0.85, wingZ - 0.3]
       ]
     : isTTail
     ? [
-        [-r - 0.55, -halfLen + 0.9, 0.4],
-        [r + 0.55, -halfLen + 0.9, 0.4]
+        [-r - 0.56, -halfLen + 0.9, 0.38],
+        [r + 0.56, -halfLen + 0.9, 0.38]
       ]
     : [
-        [-wingSpanHalf * 0.36, 0.5, isProp ? wingZ - 0.2 : wingZ - 0.65],
-        [wingSpanHalf * 0.36, 0.5, isProp ? wingZ - 0.2 : wingZ - 0.65]
+        [-wingSpanHalf * 0.36, 0.25, isProp ? wingZ - 0.16 : wingZ - 0.48],
+        [wingSpanHalf * 0.36, 0.25, isProp ? wingZ - 0.16 : wingZ - 0.48]
       ];
 
+  const nacellePts: THREE.Vector2[] = [
+    new THREE.Vector2(engR * 0.68, -1.35),
+    new THREE.Vector2(engR * 0.92, -0.75),
+    new THREE.Vector2(engR * 1.03, 0.15),
+    new THREE.Vector2(engR * 0.98, 1.05),
+    new THREE.Vector2(engR * 0.8, 1.32),
+    new THREE.Vector2(engR * 0.64, 1.22)
+  ];
+  const nacelleGeo = trackGeo(new THREE.LatheGeometry(nacellePts, 20));
+
   engPositions.forEach(([ex, ey, ez]) => {
-    const eng = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(engR, engR * 0.88, 2.5, 14)), engineMat);
+    const eng = new THREE.Mesh(nacelleGeo, engineMat);
     eng.position.set(ex, ey, ez);
     group.add(eng);
 
-    const intake = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(engR * 0.8, engR * 0.8, 0.25, 12)), darkMat);
-    intake.position.set(ex, ey + 1.2, ez);
-    group.add(intake);
+    const fanDisk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(engR * 0.7, engR * 0.7, 0.14, 16)), darkMat);
+    fanDisk.position.set(ex, ey + 1.08, ez);
+    group.add(fanDisk);
+
+    if (!isTTail && !isProp) {
+      const pylon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 1.75, 0.65)), pylonMat);
+      pylon.position.set(ex, ey - 0.15, ez + engR * 0.72);
+      group.add(pylon);
+    }
 
     if (isProp) {
       const propGroup = new THREE.Group();
-      propGroup.position.set(ex, ey + 1.4, ez);
-      const b1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.2, 0.08, 0.22)), darkMat);
-      const b2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.08, 2.2)), darkMat);
+      propGroup.position.set(ex, ey + 1.38, ez);
+      const b1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.2, 0.07, 0.2)), darkMat);
+      const b2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, 0.07, 2.2)), darkMat);
       propGroup.add(b1, b2);
       group.add(propGroup);
       rotors.push(propGroup);
     }
   });
 
-  // Estabilizador vertical (cauda com pintura da companhia) e horizontal
-  const vH = isWide ? 4.0 : 3.2;
-  const vStab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 2.6, vH)), tailMat);
-  vStab.position.set(0, -halfLen - 0.5, r + vH * 0.46);
-  vStab.rotation.x = -0.26;
+  // Estabilizador vertical afilado em flecha com mapeamento UV perfeito dos dois lados
+  const vH = isWide ? 4.1 : 3.25;
+  const vBaseChord = isWide ? 3.4 : 2.75;
+  const vTipChord = isWide ? 1.35 : 1.05;
+  const vSweep = isWide ? 2.15 : 1.75;
+  const vShape = new THREE.Shape();
+  vShape.moveTo(vBaseChord * 0.55, 0);
+  vShape.lineTo(vBaseChord * 0.55 - vSweep, vH);
+  vShape.lineTo(vBaseChord * 0.55 - vSweep - vTipChord, vH);
+  vShape.lineTo(-vBaseChord * 0.45, 0);
+  vShape.closePath();
+
+  const vStabGeo = new THREE.ExtrudeGeometry(vShape, {
+    depth: 0.16,
+    bevelEnabled: true,
+    bevelThickness: 0.05,
+    bevelSize: 0.05,
+    bevelSegments: 2
+  });
+  vStabGeo.translate(0, 0, -0.08);
+  vStabGeo.rotateX(Math.PI / 2);
+  vStabGeo.rotateZ(Math.PI / 2);
+
+  // Normaliza UVs no estabilizador vertical para exibir o logótipo sem espelhamento em ambos os flancos
+  const posAttr = vStabGeo.getAttribute('position') as THREE.BufferAttribute;
+  const normAttr = vStabGeo.getAttribute('normal') as THREE.BufferAttribute;
+  const uvAttr = vStabGeo.getAttribute('uv') as THREE.BufferAttribute;
+  const minY = -vBaseChord * 0.45 - 0.1;
+  const spanY = vBaseChord + 0.2;
+  for (let i = 0; i < posAttr.count; i++) {
+    const py = posAttr.getY(i);
+    const pz = posAttr.getZ(i);
+    const nx = normAttr.getX(i);
+    const rawU = Math.max(0, Math.min(1, (py - minY) / spanY));
+    const u = nx < 0 ? 1 - rawU : rawU;
+    const v = Math.max(0, Math.min(1, pz / vH));
+    uvAttr.setXY(i, u, v);
+  }
+  uvAttr.needsUpdate = true;
+  trackGeo(vStabGeo);
+
+  const vStab = new THREE.Mesh(vStabGeo, tailMat);
+  vStab.position.set(0, -halfLen - 0.75, r * 0.78);
   group.add(vStab);
 
-  const hSpan = isWide ? 7.2 : 5.4;
-  const hStab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(hSpan, 1.35, 0.2)), wingMat);
-  hStab.position.set(0, isTTail ? -halfLen - 1.1 : -halfLen - 0.6, isTTail ? r + vH * 0.88 : 0.3);
-  group.add(hStab);
+  // Estabilizadores horizontais em flecha afilada (em cima se T-Tail)
+  const hSpanHalf = isWide ? 3.8 : 2.85;
+  const hZ = isTTail ? r * 0.78 + vH * 0.92 : 0.34;
+  const hY = isTTail ? -halfLen - 0.75 - vSweep * 0.85 : -halfLen - 1.15;
+  const leftHStab = new THREE.Mesh(makeSweptWingGeo(-1, hSpanHalf, 1.55, 0.62, 1.05, 0.1), wingMat);
+  leftHStab.position.set(0, hY, hZ);
+  leftHStab.rotation.y = -0.04;
+  group.add(leftHStab);
 
-  // Luzes de navegação
-  const portLight = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 8, 8)), trackMat(new THREE.MeshBasicMaterial({ color: '#ff3b30' })));
-  portLight.position.set(-wingSpanHalf * 0.96, -0.2 - wingSpanHalf * 0.45 * Math.sin(sweep), wingZ);
+  const rightHStab = new THREE.Mesh(makeSweptWingGeo(1, hSpanHalf, 1.55, 0.62, 1.05, 0.1), wingMat);
+  rightHStab.position.set(0, hY, hZ);
+  rightHStab.rotation.y = 0.04;
+  group.add(rightHStab);
+
+  // Luzes de navegação nas pontas das asas
+  const portLight = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.22, 8, 8)), trackMat(new THREE.MeshBasicMaterial({ color: '#ff3b30' })));
+  portLight.position.set(-tipX, tipMidY, tipZ);
   group.add(portLight);
 
-  const stbdLight = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 8, 8)), trackMat(new THREE.MeshBasicMaterial({ color: '#34c759' })));
-  stbdLight.position.set(wingSpanHalf * 0.96, -0.2 - wingSpanHalf * 0.45 * Math.sin(sweep), wingZ);
+  const stbdLight = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.22, 8, 8)), trackMat(new THREE.MeshBasicMaterial({ color: '#34c759' })));
+  stbdLight.position.set(tipX, tipMidY, tipZ);
   group.add(stbdLight);
 
   return {
