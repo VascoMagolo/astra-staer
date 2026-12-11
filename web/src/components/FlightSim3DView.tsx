@@ -388,6 +388,8 @@ export default function FlightSim3DView({
     };
     canvas.addEventListener('contextmenu', onContextMenu);
     canvas.addEventListener('mousedown', onCanvasMouseDown);
+    const onCanvasWheel = () => markUserGesture(650);
+    canvas.addEventListener('wheel', onCanvasWheel, { passive: true });
     window.addEventListener('mouseup', onWindowMouseUp);
 
     map.on('zoomstart', () => markUserGesture(420));
@@ -537,12 +539,20 @@ export default function FlightSim3DView({
         const cosLat = Math.max(0.2, Math.cos((pose.lat * Math.PI) / 180));
         const tileMeters = (40075000 * cosLat) / Math.pow(2, currentZoom);
         let terrainElevM = 0;
-        try {
-          terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
-        } catch {}
-        // Altitude real da aeronave em metros face ao mapa (independente do nível de zoom!)
-        const visualAltM = pose.altM <= 15 ? terrainElevM + 3 : Math.max(terrainElevM + 20, pose.altM);
-        const visualHoverM = Math.max(3, visualAltM - terrainElevM);
+        const tKey = `${pose.lat.toFixed(2)},${pose.lon.toFixed(2)}`;
+        const cachedTerrain = terrainCache.get(tKey);
+        if (cachedTerrain && nowMs - cachedTerrain.ts < 800) {
+          terrainElevM = cachedTerrain.elev;
+        } else {
+          try {
+            terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
+          } catch {}
+          terrainCache.set(tKey, { elev: terrainElevM, ts: nowMs });
+        }
+        // Elevação visual proporcional à altitude real (100% independente do zoom, sem subir/descer ao fazer zoom)
+        const aglRealM = Math.max(15, pose.altM - terrainElevM);
+        const visualHoverM = pose.altM <= 15 ? 3 : Math.min(1800, 120 + aglRealM * 0.14);
+        const visualAltM = terrainElevM + visualHoverM;
         const origin = maplibregl.MercatorCoordinate.fromLngLat([pose.lon, pose.lat], visualAltM);
         const meterUnit = origin.meterInMercatorCoordinateUnits();
 
@@ -854,7 +864,7 @@ export default function FlightSim3DView({
     let repaintTimer = 0;
     let lastLabelUpdateMs = 0;
     const terrainCache = new Map<string, { elev: number; ts: number }>();
-    const camIntervalMs = isCompactMobile ? 22 : 14;
+    const camIntervalMs = isCompactMobile ? 65 : 42;
     const tickCamera = (now: number) => {
       rafId = requestAnimationFrame(tickCamera);
       const mode = cameraModeRef.current;
@@ -864,17 +874,24 @@ export default function FlightSim3DView({
         return;
       }
       if (now - lastCamMs < camIntervalMs) return;
-      const dtSec = lastOrbitStepMs > 0 ? Math.min(0.08, Math.max(0.008, (now - lastOrbitStepMs) / 1000)) : 0.016;
+      const dtSec = lastOrbitStepMs > 0 ? Math.min(0.1, Math.max(0.01, (now - lastOrbitStepMs) / 1000)) : 0.042;
       lastCamMs = now;
       lastOrbitStepMs = now;
 
       const pose = getInterpolatedPose();
       let terrainElevM = 0;
-      try {
-        terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
-      } catch {}
-      // Mantém a câmara centrada na altitude real do avião (sem subir/descer ao fazer zoom)
-      const rawCameraElevM = pose.altM <= 15 ? terrainElevM + 3 : Math.max(terrainElevM + 20, pose.altM);
+      const tKey = `${pose.lat.toFixed(2)},${pose.lon.toFixed(2)}`;
+      const cachedTerrain = terrainCache.get(tKey);
+      if (cachedTerrain) {
+        terrainElevM = cachedTerrain.elev;
+      } else {
+        try {
+          terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
+        } catch {}
+      }
+      const aglRealM = Math.max(15, pose.altM - terrainElevM);
+      const visualHoverM = pose.altM <= 15 ? 3 : Math.min(1800, 120 + aglRealM * 0.14);
+      const rawCameraElevM = terrainElevM + visualHoverM * 0.85;
       const damp = 1 - Math.exp(-8 * dtSec);
       smoothElevM = smoothElevM === null ? rawCameraElevM : smoothElevM + (rawCameraElevM - smoothElevM) * damp;
       const cameraElevM = smoothElevM;
@@ -913,6 +930,7 @@ export default function FlightSim3DView({
       if (repaintTimer) window.clearTimeout(repaintTimer);
       canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('mousedown', onCanvasMouseDown);
+      canvas.removeEventListener('wheel', onCanvasWheel);
       window.removeEventListener('mouseup', onWindowMouseUp);
       if (userGestureTimerRef.current) window.clearTimeout(userGestureTimerRef.current);
       styleReadyRef.current = false;
