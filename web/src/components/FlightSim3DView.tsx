@@ -540,12 +540,9 @@ export default function FlightSim3DView({
         try {
           terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
         } catch {}
-        // Elevação visual proporcional à altitude real acima do terreno (AGL)
-        const aglRealM = Math.max(15, pose.altM - terrainElevM);
-        const altRatio = Math.min(1, Math.max(0, aglRealM / 11500));
-        const maxHoverForZoom = tileMeters * (0.14 + 0.48 * Math.pow(altRatio, 0.72));
-        const visualHoverM = pose.altM <= 15 ? 3 : Math.max(12, Math.min(aglRealM, maxHoverForZoom));
-        const visualAltM = terrainElevM + visualHoverM;
+        // Altitude real da aeronave em metros face ao mapa (independente do nível de zoom!)
+        const visualAltM = pose.altM <= 15 ? terrainElevM + 3 : Math.max(terrainElevM + 20, pose.altM);
+        const visualHoverM = Math.max(3, visualAltM - terrainElevM);
         const origin = maplibregl.MercatorCoordinate.fromLngLat([pose.lon, pose.lat], visualAltM);
         const meterUnit = origin.meterInMercatorCoordinateUnits();
 
@@ -622,7 +619,7 @@ export default function FlightSim3DView({
           }
         }
 
-        const heightScale = Math.min(1, visualHoverM / Math.max(50, aglRealM));
+        const heightScale = 1;
         const canvasW = canvas.clientWidth || containerRef.current?.clientWidth || 1280;
         const canvasH = canvas.clientHeight || containerRef.current?.clientHeight || 720;
 
@@ -872,17 +869,12 @@ export default function FlightSim3DView({
       lastOrbitStepMs = now;
 
       const pose = getInterpolatedPose();
-      const cz = map.getZoom();
-      const tileMeters = (40075000 * Math.max(0.2, Math.cos((pose.lat * Math.PI) / 180))) / Math.pow(2, cz);
       let terrainElevM = 0;
       try {
         terrainElevM = Math.max(0, (map as any).queryTerrainElevation?.([pose.lon, pose.lat]) || 0);
       } catch {}
-      const aglRealM = Math.max(15, pose.altM - terrainElevM);
-      const altRatio = Math.min(1, Math.max(0, aglRealM / 11500));
-      const maxHoverForZoom = tileMeters * (0.14 + 0.48 * Math.pow(altRatio, 0.72));
-      const visualHoverM = pose.altM <= 15 ? 3 : Math.max(12, Math.min(aglRealM, maxHoverForZoom));
-      const rawCameraElevM = terrainElevM + visualHoverM * 0.9;
+      // Mantém a câmara centrada na altitude real do avião (sem subir/descer ao fazer zoom)
+      const rawCameraElevM = pose.altM <= 15 ? terrainElevM + 3 : Math.max(terrainElevM + 20, pose.altM);
       const damp = 1 - Math.exp(-8 * dtSec);
       smoothElevM = smoothElevM === null ? rawCameraElevM : smoothElevM + (rawCameraElevM - smoothElevM) * damp;
       const cameraElevM = smoothElevM;
