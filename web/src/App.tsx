@@ -119,6 +119,7 @@ export default function App(): JSX.Element {
   const theme = THEMES[uiTheme];
 
   const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(false);
+  const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -1001,15 +1002,11 @@ export default function App(): JSX.Element {
                   flexShrink: 0,
                   backgroundColor: theme.bgSurface,
                   borderBottom: `1px solid ${theme.border}`,
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  overflowX: 'auto',
-                  overflowY: 'hidden',
-                  padding: '5px 8px',
-                  gap: 5,
-                  zIndex: 1050,
-                  WebkitOverflowScrolling: 'touch'
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                  padding: '4px 8px',
+                  gap: 4,
+                  zIndex: 1050
                 }
               : {
                   width: sidebarExpanded ? 210 : 68,
@@ -1039,16 +1036,18 @@ export default function App(): JSX.Element {
                         display: 'inline-flex',
                         flexDirection: 'row',
                         alignItems: 'center',
-                        gap: 5,
-                        padding: '6px 10px',
-                        borderRadius: 9999,
+                        justifyContent: 'center',
+                        gap: 4,
+                        padding: '5px 6px',
+                        borderRadius: 8,
                         border: `1px solid ${active ? theme.accent : theme.border}`,
                         backgroundColor: active ? theme.accentSoft : theme.bgElevated,
                         color: active ? theme.accent : theme.textSecondary,
                         fontWeight: active ? 700 : 500,
-                        fontSize: '0.73rem',
+                        fontSize: '0.68rem',
                         whiteSpace: 'nowrap',
-                        flexShrink: 0,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
                         cursor: 'pointer'
                       }
                     : {
@@ -1084,184 +1083,209 @@ export default function App(): JSX.Element {
         <main style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
           {activeView === 'radar' && (
             <>
-              {/* BARRA DE CHIPS DE FILTRO COMPACTA (SEM SCROLL HORIZONTAL EM DESKTOP) */}
+              {/* BARRA DE CHIPS DE FILTRO COMPACTA (SEM CORTES EM DESKTOP OU MOBILE) */}
               <div
                 style={{
-                  minHeight: 44,
+                  minHeight: isMobileViewport ? 38 : 44,
                   flexShrink: 0,
                   backgroundColor: theme.bgSurface,
                   borderBottom: `1px solid ${theme.border}`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '4px 12px',
-                  gap: 8,
+                  padding: isMobileViewport ? '4px 8px' : '4px 12px',
+                  gap: isMobileViewport ? 5 : 8,
                   flexWrap: 'wrap',
                   zIndex: 1010
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 600, color: theme.textMuted, marginRight: 2 }}>
-                    Clima{weatherLoading ? '…' : ':'}
-                  </span>
-                  {WEATHER_OPTIONS.map((opt) => (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', maxWidth: '100%' }}>
+                  {isMobileViewport && (
                     <button
-                      key={opt.id}
-                      onClick={() => setWeatherMode(opt.id)}
+                      id="staer-mobile-filters-btn"
+                      onClick={() => setShowMobileFilters((v) => !v)}
                       style={{
-                        border: `1px solid ${weatherMode === opt.id ? theme.accent : theme.border}`,
-                        backgroundColor: weatherMode === opt.id ? theme.accentSoft : theme.bgElevated,
-                        color: weatherMode === opt.id ? theme.accent : theme.textPrimary,
+                        border: `1px solid ${showMobileFilters ? theme.accent : theme.border}`,
+                        backgroundColor: showMobileFilters ? theme.accentSoft : theme.bgElevated,
+                        color: showMobileFilters ? theme.accent : theme.textPrimary,
                         borderRadius: 8,
                         padding: '4px 9px',
-                        fontSize: '0.73rem',
-                        fontWeight: weatherMode === opt.id ? 600 : 500,
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap'
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        cursor: 'pointer'
                       }}
                     >
-                      {opt.label}
+                      Filtros {showMobileFilters ? '▴' : '▾'}
                     </button>
-                  ))}
+                  )}
 
-                  <div style={{ width: 1, height: 18, backgroundColor: theme.border, margin: '0 3px' }} />
+                  {(!isMobileViewport || showMobileFilters) && (
+                    <>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 600, color: theme.textMuted, marginRight: 2 }}>
+                        Clima{weatherLoading ? '…' : ':'}
+                      </span>
+                      {WEATHER_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          onClick={() => setWeatherMode(opt.id)}
+                          style={{
+                            border: `1px solid ${weatherMode === opt.id ? theme.accent : theme.border}`,
+                            backgroundColor: weatherMode === opt.id ? theme.accentSoft : theme.bgElevated,
+                            color: weatherMode === opt.id ? theme.accent : theme.textPrimary,
+                            borderRadius: 8,
+                            padding: '4px 8px',
+                            fontSize: '0.72rem',
+                            fontWeight: weatherMode === opt.id ? 600 : 500,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap'
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
 
-                  <select
-                    id="staer-alt-filter"
-                    name="altitudeFilter"
-                    aria-label="Filtrar por altitude"
-                    value={altitudeFilter}
-                    onChange={(e) => setAltitudeFilter(e.target.value as 'all' | 'low' | 'high')}
-                    style={{
-                      border: `1px solid ${altitudeFilter !== 'all' ? theme.accent : theme.border}`,
-                      backgroundColor: altitudeFilter !== 'all' ? theme.accentSoft : theme.bgElevated,
-                      color: altitudeFilter !== 'all' ? theme.accent : theme.textPrimary,
-                      borderRadius: 8,
-                      padding: '4px 8px',
-                      fontSize: '0.73rem',
-                      fontWeight: altitudeFilter !== 'all' ? 600 : 500,
-                      cursor: 'pointer',
-                      outline: 'none'
-                    }}
-                  >
-                    <option value="all" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
-                      Altitudes: Todas
-                    </option>
-                    <option value="low" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
-                      Baixa (&lt; 10k ft)
-                    </option>
-                    <option value="high" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
-                      Cruzeiro (&gt; 10k ft)
-                    </option>
-                  </select>
+                      <select
+                        id="staer-alt-filter"
+                        name="altitudeFilter"
+                        aria-label="Filtrar por altitude"
+                        value={altitudeFilter}
+                        onChange={(e) => setAltitudeFilter(e.target.value as 'all' | 'low' | 'high')}
+                        style={{
+                          border: `1px solid ${altitudeFilter !== 'all' ? theme.accent : theme.border}`,
+                          backgroundColor: altitudeFilter !== 'all' ? theme.accentSoft : theme.bgElevated,
+                          color: altitudeFilter !== 'all' ? theme.accent : theme.textPrimary,
+                          borderRadius: 8,
+                          padding: '4px 8px',
+                          fontSize: '0.72rem',
+                          fontWeight: altitudeFilter !== 'all' ? 600 : 500,
+                          cursor: 'pointer',
+                          outline: 'none'
+                        }}
+                      >
+                        <option value="all" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                          Altitudes: Todas
+                        </option>
+                        <option value="low" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                          Baixa (&lt; 10k ft)
+                        </option>
+                        <option value="high" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                          Cruzeiro (&gt; 10k ft)
+                        </option>
+                      </select>
 
-                  <select
-                    id="staer-fleet-filter"
-                    name="trafficFilter"
-                    aria-label="Filtrar por frota ou recetor"
-                    value={trafficFilter}
-                    onChange={(e) => setTrafficFilter(e.target.value as TrafficCategoryFilter)}
-                    style={{
-                      border: `1px solid ${trafficFilter !== 'all' ? theme.accent : theme.border}`,
-                      backgroundColor: trafficFilter !== 'all' ? theme.accentSoft : theme.bgElevated,
-                      color: trafficFilter !== 'all' ? theme.accent : theme.textPrimary,
-                      borderRadius: 8,
-                      padding: '4px 8px',
-                      fontSize: '0.73rem',
-                      fontWeight: trafficFilter !== 'all' ? 600 : 500,
-                      cursor: 'pointer',
-                      outline: 'none'
-                    }}
-                  >
-                    <option value="all" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
-                      Frota: Todas
-                    </option>
-                    <option value="dee" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
-                      Só Antena DEE (1090)
-                    </option>
-                    <option value="tap" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
-                      TAP Air Portugal
-                    </option>
-                    <option value="ryr" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
-                      Ryanair (RYR/RUK)
-                    </option>
-                    <option value="heavy" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
-                      Widebody (Long-Haul)
-                    </option>
-                  </select>
+                      <select
+                        id="staer-fleet-filter"
+                        name="trafficFilter"
+                        aria-label="Filtrar por frota ou recetor"
+                        value={trafficFilter}
+                        onChange={(e) => setTrafficFilter(e.target.value as TrafficCategoryFilter)}
+                        style={{
+                          border: `1px solid ${trafficFilter !== 'all' ? theme.accent : theme.border}`,
+                          backgroundColor: trafficFilter !== 'all' ? theme.accentSoft : theme.bgElevated,
+                          color: trafficFilter !== 'all' ? theme.accent : theme.textPrimary,
+                          borderRadius: 8,
+                          padding: '4px 8px',
+                          fontSize: '0.72rem',
+                          fontWeight: trafficFilter !== 'all' ? 600 : 500,
+                          cursor: 'pointer',
+                          outline: 'none'
+                        }}
+                      >
+                        <option value="all" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                          Frota: Todas
+                        </option>
+                        <option value="dee" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                          Só Antena DEE (1090)
+                        </option>
+                        <option value="tap" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                          TAP Air Portugal
+                        </option>
+                        <option value="ryr" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                          Ryanair (RYR/RUK)
+                        </option>
+                        <option value="heavy" style={{ backgroundColor: theme.bgSurface, color: theme.textPrimary }}>
+                          Widebody (Long-Haul)
+                        </option>
+                      </select>
+                    </>
+                  )}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                  <button
-                    onClick={() => {
-                      setCompareDee((v) => {
-                        const next = !v;
-                        if (next) {
-                          setFlyToCommand({
-                            lat: STATION_COORDINATES.lat,
-                            lon: STATION_COORDINATES.lon,
-                            zoom: 8,
-                            ts: Date.now()
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', maxWidth: '100%' }}>
+                  {(!isMobileViewport || showMobileFilters) && (
+                    <>
+                      <button
+                        onClick={() => {
+                          setCompareDee((v) => {
+                            const next = !v;
+                            if (next) {
+                              setFlyToCommand({
+                                lat: STATION_COORDINATES.lat,
+                                lon: STATION_COORDINATES.lon,
+                                zoom: 8,
+                                ts: Date.now()
+                              });
+                            }
+                            return next;
                           });
-                        }
-                        return next;
-                      });
-                    }}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5,
-                      border: `1px solid ${compareDee ? theme.success : theme.border}`,
-                      backgroundColor: compareDee ? 'rgba(52,168,83,0.14)' : theme.bgElevated,
-                      color: compareDee ? theme.success : theme.textPrimary,
-                      borderRadius: 8,
-                      padding: '4px 9px',
-                      fontSize: '0.73rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap'
-                    }}
-                  >
-                    <Radar size={13} /> Comparar DEE
-                  </button>
-                  <button
-                    onClick={() => setRulerMode((r) => !r)}
-                    title="Régua geodésica (2 cliques no mapa)"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      border: `1px solid ${rulerMode ? '#06b6d4' : theme.border}`,
-                      backgroundColor: rulerMode ? 'rgba(6,182,212,0.14)' : theme.bgElevated,
-                      color: rulerMode ? '#06b6d4' : theme.textPrimary,
-                      borderRadius: 8,
-                      padding: '4px 8px',
-                      fontSize: '0.73rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap'
-                    }}
-                  >
-                    <Ruler size={13} /> Régua
-                  </button>
-                  <button
-                    onClick={() => setSoundAlerts((s) => !s)}
-                    aria-label="Alternar alertas sonoros"
-                    title={soundAlerts ? 'Alertas sonoros ativos (SQK / < 5 km ISEP)' : 'Ativar alertas sonoros (SQK / < 5 km ISEP)'}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      border: `1px solid ${soundAlerts ? theme.accent : theme.border}`,
-                      backgroundColor: soundAlerts ? theme.accentSoft : theme.bgElevated,
-                      color: soundAlerts ? theme.accent : theme.textSecondary,
-                      borderRadius: 8,
-                      padding: '4px 7px',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {soundAlerts ? <Volume2 size={14} /> : <VolumeX size={14} />}
-                  </button>
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          border: `1px solid ${compareDee ? theme.success : theme.border}`,
+                          backgroundColor: compareDee ? 'rgba(52,168,83,0.14)' : theme.bgElevated,
+                          color: compareDee ? theme.success : theme.textPrimary,
+                          borderRadius: 8,
+                          padding: '4px 8px',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        <Radar size={13} /> Comparar DEE
+                      </button>
+                      <button
+                        onClick={() => setRulerMode((r) => !r)}
+                        title="Régua geodésica (2 cliques no mapa)"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          border: `1px solid ${rulerMode ? '#06b6d4' : theme.border}`,
+                          backgroundColor: rulerMode ? 'rgba(6,182,212,0.14)' : theme.bgElevated,
+                          color: rulerMode ? '#06b6d4' : theme.textPrimary,
+                          borderRadius: 8,
+                          padding: '4px 8px',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        <Ruler size={13} /> Régua
+                      </button>
+                      <button
+                        onClick={() => setSoundAlerts((s) => !s)}
+                        aria-label="Alternar alertas sonoros"
+                        title={soundAlerts ? 'Alertas sonoros ativos (SQK / < 5 km ISEP)' : 'Ativar alertas sonoros (SQK / < 5 km ISEP)'}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          border: `1px solid ${soundAlerts ? theme.accent : theme.border}`,
+                          backgroundColor: soundAlerts ? theme.accentSoft : theme.bgElevated,
+                          color: soundAlerts ? theme.accent : theme.textSecondary,
+                          borderRadius: 8,
+                          padding: '4px 7px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {soundAlerts ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                      </button>
+                    </>
+                  )}
                   <button
                     onClick={handleToggleUserGps}
                     style={{

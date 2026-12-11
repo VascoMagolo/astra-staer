@@ -141,12 +141,12 @@ export default function FlightRadarMap({
 
     const baseLayer = L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 16 }
+      { maxZoom: 16, updateWhenIdle: true, updateWhenZooming: false }
     ).addTo(map);
 
     const refLayer = L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 16, opacity: 0.85 }
+      { maxZoom: 16, opacity: 0.85, updateWhenIdle: true, updateWhenZooming: false }
     ).addTo(map);
 
     baseTileRef.current = baseLayer;
@@ -369,8 +369,9 @@ export default function FlightRadarMap({
       if (paddedBounds.contains([ac.lat, ac.lon])) inView.push(ac);
     }
 
+    const markerCap = typeof window !== 'undefined' && window.innerWidth < 768 ? 220 : MAX_RENDERED_MARKERS;
     let renderList = inView;
-    if (inView.length > MAX_RENDERED_MARKERS) {
+    if (inView.length > markerCap) {
       const priority = inView.filter(
         (a) =>
           a.hex === selectedHex ||
@@ -383,7 +384,7 @@ export default function FlightRadarMap({
           !(a.squawk && EMERGENCY_SQUAWKS.has(a.squawk)) &&
           a.source !== 'rx_dee'
       );
-      const slots = Math.max(0, MAX_RENDERED_MARKERS - priority.length);
+      const slots = Math.max(0, markerCap - priority.length);
       const sortedRest = [...rest].sort((a, b) => hexScore(a.hex) - hexScore(b.hex));
       if (zoom < 5 && slots > 0) {
         // Garante que regiões mais distantes (Japão, Austrália, Médio Oriente, Brasil, EUA) aparecem sempre na vista global

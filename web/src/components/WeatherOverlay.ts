@@ -360,7 +360,8 @@ export class WeatherCanvasController {
   private initParticles() {
     const w = this.canvas.width;
     const h = this.canvas.height;
-    this.particles = Array.from({ length: 280 }, () => ({
+    const count = typeof window !== 'undefined' && window.innerWidth < 768 ? 110 : 220;
+    this.particles = Array.from({ length: count }, () => ({
       x: Math.random() * w,
       y: Math.random() * h,
       age: Math.floor(Math.random() * 60),
@@ -369,8 +370,16 @@ export class WeatherCanvasController {
   }
 
   private startWindAnimation() {
-    const tick = () => {
+    let lastDrawMs = 0;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    const minFrameMs = isMobile ? 32 : 16;
+    const tick = (now: number) => {
       if (this.mode !== 'wind' || !this.grid) return;
+      if (now - lastDrawMs < minFrameMs) {
+        this.animId = requestAnimationFrame(tick);
+        return;
+      }
+      lastDrawMs = now;
       const w = this.canvas.width;
       const h = this.canvas.height;
 
