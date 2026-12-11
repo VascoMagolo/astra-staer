@@ -20,6 +20,12 @@ export class StaerApiClient {
   constructor(baseUrl?: string) {
     if (baseUrl !== undefined) {
       this.baseUrl = baseUrl.replace(/\/$/, '');
+    } else if (
+      typeof window !== 'undefined' &&
+      (window.location.protocol === 'capacitor:' || Boolean((window as any).Capacitor?.isNativePlatform?.()))
+    ) {
+      // Em app Android/iOS nativa (Capacitor) aponta para o Worker em produção
+      this.baseUrl = 'https://astra-staer.vascomagolo.workers.dev';
     } else {
       // No browser usa o próprio host relativo (Cloudflare Worker ou proxy Vite).
       // Em ambientes sem window (como Node ou mobile) usa http://localhost:8000
