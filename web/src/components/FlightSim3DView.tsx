@@ -257,7 +257,8 @@ export default function FlightSim3DView({
       });
     }
     nearby.sort((a, b) => a.distKm - b.distKm);
-    const topNearby = nearby.slice(0, 14);
+    const maxNearby = typeof window !== 'undefined' && window.innerWidth < 768 ? 6 : 12;
+    const topNearby = nearby.slice(0, maxNearby);
     nearbyTrafficRef.current = topNearby;
     setNearbyList(topNearby);
   }, [aircraft, activeAc?.hex, activeAc?.lat, activeAc?.lon, activeAc?.altitude]);
@@ -321,26 +322,32 @@ export default function FlightSim3DView({
       maplibregl.setWorkerUrl(maplibreWorkerUrl);
     } catch {}
 
+    const isCompactMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     const initPose = getInterpolatedPose();
     const initialZoom = initPose.altM > 5000 ? 14.2 : 15.2;
     setSimZoom(initialZoom);
 
+    const mobileSatelliteStyle: maplibregl.StyleSpecification = isCompactMobile
+      ? { ...SATELLITE_STYLE, layers: [SATELLITE_STYLE.layers[0]] }
+      : SATELLITE_STYLE;
+
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: SATELLITE_STYLE,
+      style: mobileSatelliteStyle,
       center: [initPose.lon, initPose.lat],
       zoom: initialZoom,
       minZoom: 6,
       maxZoom: 19,
-      pitch: 64,
+      pitch: isCompactMobile ? 60 : 64,
       bearing: initPose.track,
-      maxPitch: 85,
+      maxPitch: isCompactMobile ? 74 : 84,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, isCompactMobile ? 1.25 : 1.75),
       dragRotate: true,
       pitchWithRotate: true,
       touchPitch: true,
       centerClampedToGround: false,
       attributionControl: false,
-      antialias: true
+      antialias: !isCompactMobile
     } as any);
     mapRef.current = map;
     try {
@@ -502,7 +509,7 @@ export default function FlightSim3DView({
         threeRenderer = new THREE.WebGLRenderer({
           canvas: _map.getCanvas(),
           context: gl,
-          antialias: true
+          antialias: !isCompactMobile
         });
         threeRenderer.autoClear = false;
       },
@@ -624,7 +631,7 @@ export default function FlightSim3DView({
               slot.built.dispose();
             }
             const holder = new THREE.Group();
-            const built = buildDetailedAircraftMesh(n.family, n.livery);
+            const built = buildDetailedAircraftMesh(n.family, n.livery, 'low');
             holder.add(built.group);
             threeScene.add(holder);
             slot = { holder, built, specKey };
@@ -644,9 +651,15 @@ export default function FlightSim3DView({
           }
           const nRealAltM = Math.max(40, n.altM + (n.vertRate * 0.3048 * nDtSec) / 60);
           let nTerrainM = 0;
-          try {
-            nTerrainM = Math.max(0, (map as any).queryTerrainElevation?.([nLon, nLat]) || 0);
-          } catch {}
+          const cachedTerr = terrainCache.get(n.hex);
+          if (cachedTerr && nowMs - cachedTerr.ts < 450) {
+            nTerrainM = cachedTerr.elev;
+          } else {
+            try {
+              nTerrainM = Math.max(0, (map as any).queryTerrainElevation?.([nLon, nLat]) || 0);
+            } catch {}
+            terrainCache.set(n.hex, { elev: nTerrainM, ts: nowMs });
+          }
           const nVisualAltM = Math.max(
             nTerrainM + 8,
             visualAltM + Math.max(-tileMeters * 0.35, Math.min(tileMeters * 0.45, (nRealAltM - pose.altM) * heightScale))
@@ -665,7 +678,7 @@ export default function FlightSim3DView({
           slot.holder.rotation.set(nPitch, 0, (-n.track * Math.PI) / 180, 'ZYX');
 
           const labelEl = nearbyLabelRefs.current[n.hex];
-          if (labelEl) {
+          if (labelEl && (!isCompactMobile || nowMs - lastLabelUpdateMs >= 70)) {
             TMP_VEC3.set(dx, dy, dz).applyMatrix4(threeCamera.projectionMatrix);
             const inFront = TMP_VEC3.z >= -1 && TMP_VEC3.z <= 1;
             const inFrame = Math.abs(TMP_VEC3.x) <= 0.94 && Math.abs(TMP_VEC3.y) <= 0.9;
@@ -681,10 +694,20 @@ export default function FlightSim3DView({
             }
           }
         }
+        if (isCompactMobile && nowMs - lastLabelUpdateMs >= 70) {
+          lastLabelUpdateMs = nowMs;
+        }
 
         threeRenderer.resetState();
         threeRenderer.render(threeScene, threeCamera);
-        map.triggerRepaint();
+        if (!isCompactMobile) {
+          map.triggerRepaint();
+        } else if (!repaintTimer) {
+          repaintTimer = window.setTimeout(() => {
+            repaintTimer = 0;
+            mapRef.current?.triggerRepaint();
+          }, 30);
+        }
       }
     };
 
@@ -825,13 +848,17 @@ export default function FlightSim3DView({
 
     let rafId = 0;
     let lastCamMs = 0;
+    let repaintTimer = 0;
+    let lastLabelUpdateMs = 0;
+    const terrainCache = new Map<string, { elev: number; ts: number }>();
+    const camIntervalMs = isCompactMobile ? 48 : 33;
     const tickCamera = (now: number) => {
       rafId = requestAnimationFrame(tickCamera);
       const mode = cameraModeRef.current;
       // Pausa durante arraste com Mouse 2, zoom, ou se o utilizador fez pan livre em Órbita
       if (isUserGestureRef.current || isRightDraggingRef.current) return;
       if (mode === 'orbit' && freePanModeRef.current) return;
-      if (now - lastCamMs < 33) return;
+      if (now - lastCamMs < camIntervalMs) return;
       lastCamMs = now;
 
       const pose = getInterpolatedPose();
@@ -878,6 +905,7 @@ export default function FlightSim3DView({
 
     return () => {
       cancelAnimationFrame(rafId);
+      if (repaintTimer) window.clearTimeout(repaintTimer);
       canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('mousedown', onCanvasMouseDown);
       window.removeEventListener('mouseup', onWindowMouseUp);
@@ -1274,10 +1302,10 @@ export default function FlightSim3DView({
           id="staer-sim3d-nearby-panel"
           style={{
             position: 'absolute',
-            top: typeof window !== 'undefined' && window.innerWidth < 720 ? 154 : 52,
+            top: typeof window !== 'undefined' && window.innerWidth < 768 ? 108 : 52,
             right: 10,
             width: 'min(272px, calc(100% - 20px))',
-            maxHeight: typeof window !== 'undefined' && window.innerWidth < 720 ? 175 : 230,
+            maxHeight: typeof window !== 'undefined' && window.innerWidth < 768 ? 175 : 230,
             overflowY: 'auto',
             zIndex: 25,
             backgroundColor: theme.bgSurface,

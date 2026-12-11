@@ -119,6 +119,14 @@ export default function App(): JSX.Element {
   const theme = THEMES[uiTheme];
 
   const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  useEffect(() => {
+    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [activeView, setActiveView] = useState<ActiveView>('radar');
   const [scope, setScope] = useState<TrafficScope>('global');
 
@@ -619,7 +627,7 @@ export default function App(): JSX.Element {
       {/* BARRA DE TOPO ESTILO YOUTUBE / GMAIL (RESPONSIVA DESKTOP + MOBILE) */}
       <header
         style={{
-          minHeight: 54,
+          minHeight: isMobileViewport ? 46 : 54,
           flexShrink: 0,
           backgroundColor: theme.bgSurface,
           borderBottom: `1px solid ${theme.border}`,
@@ -627,31 +635,33 @@ export default function App(): JSX.Element {
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          padding: '6px 12px',
-          gap: 8,
+          padding: isMobileViewport ? '4px 8px' : '6px 12px',
+          gap: isMobileViewport ? 5 : 8,
           zIndex: 1100
         }}
       >
         {/* Esquerda: Hambúrguer + Logo */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button
-            onClick={() => setSidebarExpanded((v) => !v)}
-            aria-label="Alternar menu lateral"
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: '50%',
-              border: 'none',
-              backgroundColor: 'transparent',
-              color: theme.textPrimary,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer'
-            }}
-          >
-            <Menu size={20} />
-          </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isMobileViewport ? 6 : 10 }}>
+          {!isMobileViewport && (
+            <button
+              onClick={() => setSidebarExpanded((v) => !v)}
+              aria-label="Alternar menu lateral"
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: '50%',
+                border: 'none',
+                backgroundColor: 'transparent',
+                color: theme.textPrimary,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer'
+              }}
+            >
+              <Menu size={20} />
+            </button>
+          )}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div
@@ -981,21 +991,40 @@ export default function App(): JSX.Element {
         </div>
       </header>
 
-      {/* CORPO PRINCIPAL: BARRA LATERAL (GMAIL/YOUTUBE) + ÁREA DE CONTEÚDO */}
-      <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+      {/* CORPO PRINCIPAL: BARRA LATERAL (DESKTOP) / BARRA HORIZONTAL DESLIZANTE (MOBILE) + ÁREA DE CONTEÚDO */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: isMobileViewport ? 'column' : 'row', minHeight: 0, position: 'relative' }}>
         <nav
-          style={{
-            width: sidebarExpanded ? 210 : 68,
-            flexShrink: 0,
-            backgroundColor: theme.bgSurface,
-            borderRight: `1px solid ${theme.border}`,
-            display: 'flex',
-            flexDirection: 'column',
-            padding: '10px 8px',
-            gap: 4,
-            zIndex: 1050,
-            transition: 'width 0.16s ease'
-          }}
+          style={
+            isMobileViewport
+              ? {
+                  width: '100%',
+                  flexShrink: 0,
+                  backgroundColor: theme.bgSurface,
+                  borderBottom: `1px solid ${theme.border}`,
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  overflowX: 'auto',
+                  overflowY: 'hidden',
+                  padding: '5px 8px',
+                  gap: 5,
+                  zIndex: 1050,
+                  WebkitOverflowScrolling: 'touch'
+                }
+              : {
+                  width: sidebarExpanded ? 210 : 68,
+                  flexShrink: 0,
+                  backgroundColor: theme.bgSurface,
+                  borderRight: `1px solid ${theme.border}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  overflowY: 'auto',
+                  padding: '10px 8px',
+                  gap: 4,
+                  zIndex: 1050,
+                  transition: 'width 0.16s ease'
+                }
+          }
         >
           {navItems.map((item) => {
             const active = activeView === item.id;
@@ -1004,26 +1033,48 @@ export default function App(): JSX.Element {
                 key={item.id}
                 onClick={() => setActiveView(item.id)}
                 title={item.label}
-                style={{
-                  display: 'flex',
-                  flexDirection: sidebarExpanded ? 'row' : 'column',
-                  alignItems: 'center',
-                  justifyContent: sidebarExpanded ? 'flex-start' : 'center',
-                  gap: sidebarExpanded ? 12 : 4,
-                  padding: sidebarExpanded ? '10px 12px' : '10px 4px',
-                  borderRadius: 10,
-                  border: 'none',
-                  backgroundColor: active ? theme.accentSoft : 'transparent',
-                  color: active ? theme.accent : theme.textSecondary,
-                  fontWeight: active ? 600 : 500,
-                  cursor: 'pointer',
-                  textAlign: 'center'
-                }}
+                style={
+                  isMobileViewport
+                    ? {
+                        display: 'inline-flex',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '6px 10px',
+                        borderRadius: 9999,
+                        border: `1px solid ${active ? theme.accent : theme.border}`,
+                        backgroundColor: active ? theme.accentSoft : theme.bgElevated,
+                        color: active ? theme.accent : theme.textSecondary,
+                        fontWeight: active ? 700 : 500,
+                        fontSize: '0.73rem',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                        cursor: 'pointer'
+                      }
+                    : {
+                        display: 'flex',
+                        flexDirection: sidebarExpanded ? 'row' : 'column',
+                        alignItems: 'center',
+                        justifyContent: sidebarExpanded ? 'flex-start' : 'center',
+                        gap: sidebarExpanded ? 12 : 4,
+                        padding: sidebarExpanded ? '10px 12px' : '10px 4px',
+                        borderRadius: 10,
+                        border: 'none',
+                        backgroundColor: active ? theme.accentSoft : 'transparent',
+                        color: active ? theme.accent : theme.textSecondary,
+                        fontWeight: active ? 600 : 500,
+                        cursor: 'pointer',
+                        textAlign: 'center'
+                      }
+                }
               >
                 {item.icon}
-                <span style={{ fontSize: sidebarExpanded ? '0.84rem' : '0.62rem', lineHeight: 1.15 }}>
-                  {item.label}
-                </span>
+                {!isMobileViewport && (
+                  <span style={{ fontSize: sidebarExpanded ? '0.84rem' : '0.62rem', lineHeight: 1.15 }}>
+                    {item.label}
+                  </span>
+                )}
+                {isMobileViewport && <span>{item.label}</span>}
               </button>
             );
           })}

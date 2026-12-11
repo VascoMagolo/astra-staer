@@ -828,8 +828,10 @@ export interface BuiltAircraftMesh {
 
 export function buildDetailedAircraftMesh(
   family: AirframeFamily,
-  livery: AirlineLivery
+  livery: AirlineLivery,
+  detail: 'high' | 'low' = 'high'
 ): BuiltAircraftMesh {
+  const isHigh = detail === 'high';
   const group = new THREE.Group();
   const rotors: THREE.Object3D[] = [];
   const fans: THREE.Object3D[] = [];
@@ -848,14 +850,21 @@ export function buildDetailedAircraftMesh(
     return m;
   };
 
-  const fuseTex = makeCurvedFuselageTexture(livery);
-  textures.push(fuseTex);
+  const plainFuseMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.fuselageHex, metalness: 0.14, roughness: 0.25 }));
+  let hullMat = plainFuseMat;
+  if (isHigh) {
+    const fuseTex = makeCurvedFuselageTexture(livery);
+    textures.push(fuseTex);
+    hullMat = trackMat(new THREE.MeshStandardMaterial({ map: fuseTex, metalness: 0.14, roughness: 0.24 }));
+  }
   const wingTex = getSharedWingTexture();
   const fanTex = getSharedFanTexture();
 
-  const hullMat = trackMat(new THREE.MeshStandardMaterial({ map: fuseTex, metalness: 0.14, roughness: 0.24 }));
-  const plainFuseMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.fuselageHex, metalness: 0.14, roughness: 0.25 }));
-  const wingMat = trackMat(new THREE.MeshStandardMaterial({ map: wingTex, metalness: 0.28, roughness: 0.32 }));
+  const wingMat = trackMat(
+    isHigh
+      ? new THREE.MeshStandardMaterial({ map: wingTex, metalness: 0.28, roughness: 0.32 })
+      : new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.24, roughness: 0.36 })
+  );
   const pylonMat = trackMat(new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.35, roughness: 0.34 }));
   const chromeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.88, roughness: 0.16 }));
   const engineMat = trackMat(new THREE.MeshStandardMaterial({ color: livery.engineHex, metalness: 0.28, roughness: 0.26 }));
@@ -935,23 +944,25 @@ export function buildDetailedAircraftMesh(
   const tipSweepBack = isProp ? 0.45 : isWide ? 4.4 : 3.45;
   const dihedralRad = isProp ? 0.025 : 0.065;
 
-  // Fuselagem curva com textura envolvente diretamente no casco (36 segmentos para silhueta lisa)
-  const fuselage = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r, r * 0.96, fLen, 36)), hullMat);
+  // Fuselagem curva com textura envolvente diretamente no casco (LOD alto: 36 seg; baixo: 12 seg)
+  const fuselage = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(r, r * 0.96, fLen, isHigh ? 36 : 12)), hullMat);
   group.add(fuselage);
 
-  // Carenagem ventral aerodinâmica da caixa central das asas + cúpula Satcom Wi-Fi dorsal + beacon vermelho
-  const bellyFairing = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r * 1.05, 22, 14)), plainFuseMat);
-  bellyFairing.scale.set(1.06, 3.0, 0.52);
-  bellyFairing.position.set(0, -0.35, -r * 0.48);
-  group.add(bellyFairing);
+  if (isHigh) {
+    // Carenagem ventral aerodinâmica da caixa central das asas + cúpula Satcom Wi-Fi dorsal
+    const bellyFairing = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r * 1.05, 22, 14)), plainFuseMat);
+    bellyFairing.scale.set(1.06, 3.0, 0.52);
+    bellyFairing.position.set(0, -0.35, -r * 0.48);
+    group.add(bellyFairing);
 
-  const satcomDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r * 0.32, 14, 10)), plainFuseMat);
-  satcomDome.scale.set(0.68, 2.35, 0.48);
-  satcomDome.position.set(0, -halfLen * 0.18, r * 0.96);
-  group.add(satcomDome);
+    const satcomDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r * 0.32, 14, 10)), plainFuseMat);
+    satcomDome.scale.set(0.68, 2.35, 0.48);
+    satcomDome.position.set(0, -halfLen * 0.18, r * 0.96);
+    group.add(satcomDome);
+  }
 
   const dorsalBeacon = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.16, 8, 8)),
+    trackGeo(new THREE.SphereGeometry(0.16, 6, 6)),
     trackMat(new THREE.MeshBasicMaterial({ color: '#ff2d20' }))
   );
   dorsalBeacon.position.set(0, halfLen * 0.22, r * 1.02);
@@ -960,54 +971,58 @@ export function buildDetailedAircraftMesh(
 
   // Corcova superior caraterística do Boeing 747 com proa arredondada
   if (is747) {
-    const hump = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r * 0.88, 24, 16)), plainFuseMat);
+    const hump = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r * 0.88, isHigh ? 24 : 12, isHigh ? 16 : 8)), plainFuseMat);
     hump.scale.set(0.86, 3.3, 0.78);
     hump.position.set(0, halfLen * 0.44, r * 0.48);
     group.add(hump);
   }
 
-  // Nariz ogiva elíptica suave tangente à fuselagem (+Y) com ponta radome arredondada
+  // Nariz ogiva elíptica suave tangente à fuselagem (+Y)
   const noseLen = isBoeing ? 3.9 : 3.55;
   const nosePts: THREE.Vector2[] = [];
-  for (let i = 0; i <= 14; i++) {
-    const t = i / 14;
+  const noseSegs = isHigh ? 14 : 6;
+  for (let i = 0; i <= noseSegs; i++) {
+    const t = i / noseSegs;
     const rad = t === 1 ? 0.04 : r * Math.pow(Math.max(0.001, 1 - Math.pow(t, 2.15)), 0.52);
     nosePts.push(new THREE.Vector2(rad, t * noseLen));
   }
-  const noseGeo = trackGeo(new THREE.LatheGeometry(nosePts, 32));
+  const noseGeo = trackGeo(new THREE.LatheGeometry(nosePts, isHigh ? 32 : 12));
   const nose = new THREE.Mesh(noseGeo, plainFuseMat);
   nose.position.set(0, halfLen - 0.02, 0);
   group.add(nose);
 
-  // Anel sutil do radome + para-brisas envolvente perfeitamente embutido na curvatura do nariz (zero protuberâncias)
-  const radomeSeam = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(r * 0.52, 0.024, 8, 24)), pylonMat);
-  radomeSeam.rotation.x = Math.PI / 2;
-  radomeSeam.position.set(0, halfLen + noseLen * 0.66, 0);
-  group.add(radomeSeam);
+  if (isHigh) {
+    // Anel sutil do radome + para-brisas envolvente perfeitamente embutido na curvatura do nariz
+    const radomeSeam = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(r * 0.52, 0.024, 8, 24)), pylonMat);
+    radomeSeam.rotation.x = Math.PI / 2;
+    radomeSeam.position.set(0, halfLen + noseLen * 0.66, 0);
+    group.add(radomeSeam);
 
-  const windshieldSleeve = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(r * 0.97, r * 1.015, noseLen * 0.2, 20, 1, true, -Math.PI * 0.38, Math.PI * 0.76)),
-    glassMat
-  );
-  windshieldSleeve.position.set(0, halfLen + noseLen * 0.245, 0);
-  group.add(windshieldSleeve);
+    const windshieldSleeve = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(r * 0.97, r * 1.015, noseLen * 0.2, 20, 1, true, -Math.PI * 0.38, Math.PI * 0.76)),
+      glassMat
+    );
+    windshieldSleeve.position.set(0, halfLen + noseLen * 0.245, 0);
+    group.add(windshieldSleeve);
 
-  [-0.23, 0, 0.23].forEach((postAng) => {
-    const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, noseLen * 0.21, 0.06)), plainFuseMat);
-    post.position.set(Math.sin(postAng) * r * 0.995, halfLen + noseLen * 0.245, Math.cos(postAng) * r * 0.995);
-    post.rotation.set(-0.22, 0, -postAng);
-    group.add(post);
-  });
+    [-0.23, 0, 0.23].forEach((postAng) => {
+      const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, noseLen * 0.21, 0.06)), plainFuseMat);
+      post.position.set(Math.sin(postAng) * r * 0.995, halfLen + noseLen * 0.245, Math.cos(postAng) * r * 0.995);
+      post.rotation.set(-0.22, 0, -postAng);
+      group.add(post);
+    });
+  }
 
-  // Cone de cauda ogiva suavizado (-Y) com saída metálica da APU (y crescente para normais exteriores)
+  // Cone de cauda ogiva suavizado (-Y)
   const tailLen = 3.85;
   const tailPts: THREE.Vector2[] = [];
-  for (let i = 12; i >= 0; i--) {
-    const t = i / 12;
+  const tailSegs = isHigh ? 12 : 5;
+  for (let i = tailSegs; i >= 0; i--) {
+    const t = i / tailSegs;
     const rad = r * 0.96 * Math.pow(1 - t * 0.84, 0.78);
     tailPts.push(new THREE.Vector2(rad, -t * tailLen));
   }
-  const tailConeGeo = trackGeo(new THREE.LatheGeometry(tailPts, 28));
+  const tailConeGeo = trackGeo(new THREE.LatheGeometry(tailPts, isHigh ? 28 : 12));
   const tailCone = new THREE.Mesh(tailConeGeo, plainFuseMat);
   tailCone.position.set(0, -halfLen + 0.04, 0.16);
   tailCone.rotation.x = 0.055;
@@ -1039,10 +1054,10 @@ export function buildDetailedAircraftMesh(
     shape.closePath();
     const geo = new THREE.ExtrudeGeometry(shape, {
       depth: thick,
-      bevelEnabled: true,
+      bevelEnabled: isHigh,
       bevelThickness: thick * 0.48,
       bevelSize: 0.12,
-      bevelSegments: 2
+      bevelSegments: isHigh ? 2 : 1
     });
     geo.translate(0, 0, -thick * 0.5);
 
@@ -1074,7 +1089,7 @@ export function buildDetailedAircraftMesh(
   rightWing.rotation.y = dihedralRad;
   group.add(rightWing);
 
-  if (!isProp) {
+  if (!isProp && isHigh) {
     const fairingGeo = trackGeo(new THREE.SphereGeometry(0.18, 10, 8));
     [-1, 1].forEach((side) => {
       [0.34, 0.56, 0.76].forEach((frac) => {
@@ -1156,29 +1171,31 @@ export function buildDetailedAircraftMesh(
     new THREE.Vector2(engR * 0.8, 1.32),
     new THREE.Vector2(engR * 0.64, 1.22)
   ];
-  const nacelleGeo = trackGeo(new THREE.LatheGeometry(nacellePts, 24));
-  const chromeLipGeo = trackGeo(new THREE.TorusGeometry(engR * 0.72, engR * 0.11, 10, 22));
-  chromeLipGeo.rotateX(Math.PI / 2);
-  const exhaustPlugGeo = trackGeo(new THREE.ConeGeometry(engR * 0.38, 0.85, 16));
-  exhaustPlugGeo.rotateZ(Math.PI);
+  const nacelleGeo = trackGeo(new THREE.LatheGeometry(nacellePts, isHigh ? 24 : 10));
+  const chromeLipGeo = isHigh ? trackGeo(new THREE.TorusGeometry(engR * 0.72, engR * 0.11, 10, 22)) : null;
+  if (chromeLipGeo) chromeLipGeo.rotateX(Math.PI / 2);
+  const exhaustPlugGeo = isHigh ? trackGeo(new THREE.ConeGeometry(engR * 0.38, 0.85, 16)) : null;
+  if (exhaustPlugGeo) exhaustPlugGeo.rotateZ(Math.PI);
 
   engPositions.forEach(([ex, ey, ez]) => {
     const eng = new THREE.Mesh(nacelleGeo, engineMat);
     eng.position.set(ex, ey, ez);
     group.add(eng);
 
-    const lip = new THREE.Mesh(chromeLipGeo, chromeMat);
-    lip.position.set(ex, ey + 1.24, ez);
-    group.add(lip);
+    if (isHigh && chromeLipGeo && exhaustPlugGeo) {
+      const lip = new THREE.Mesh(chromeLipGeo, chromeMat);
+      lip.position.set(ex, ey + 1.24, ez);
+      group.add(lip);
 
-    const fanDisk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(engR * 0.68, engR * 0.68, 0.12, 18)), fanMat);
-    fanDisk.position.set(ex, ey + 1.05, ez);
-    group.add(fanDisk);
-    fans.push(fanDisk);
+      const fanDisk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(engR * 0.68, engR * 0.68, 0.12, 18)), fanMat);
+      fanDisk.position.set(ex, ey + 1.05, ez);
+      group.add(fanDisk);
+      fans.push(fanDisk);
 
-    const exhaustPlug = new THREE.Mesh(exhaustPlugGeo, darkMat);
-    exhaustPlug.position.set(ex, ey - 1.48, ez);
-    group.add(exhaustPlug);
+      const exhaustPlug = new THREE.Mesh(exhaustPlugGeo, darkMat);
+      exhaustPlug.position.set(ex, ey - 1.48, ez);
+      group.add(exhaustPlug);
+    }
 
     if (!isTTail && !isProp) {
       const pylon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 1.85, 0.72)), pylonMat);
