@@ -28,7 +28,6 @@ import {
   FilterParams,
   TrafficScope,
   WeatherLayerMode,
-  WeatherGridResponse,
   WeatherReport,
   ActiveView,
   SnapshotFrame
@@ -41,6 +40,7 @@ import FlightsTableView from './components/FlightsTableView';
 import RfAnalyticsView from './components/RfAnalyticsView';
 import ReplayView from './components/ReplayView';
 import { THEMES, UiTheme } from './theme';
+import { useWeatherLayer } from './hooks/useWeatherLayer';
 
 const ThreeRadarScope = lazy(() => import('./components/ThreeRadarScope'));
 const FlightSim3DView = lazy(() => import('./components/FlightSim3DView'));
@@ -131,11 +131,6 @@ export default function App(): JSX.Element {
   const [activeView, setActiveView] = useState<ActiveView>('radar');
   const [scope, setScope] = useState<TrafficScope>('global');
 
-  const [weatherMode, setWeatherMode] = useState<WeatherLayerMode>('none');
-  const [weatherGrid, setWeatherGrid] = useState<WeatherGridResponse | null>(null);
-  const [rainTileUrl, setRainTileUrl] = useState<string | null>(null);
-  const [weatherLoading, setWeatherLoading] = useState(false);
-
   const [aircraft, setAircraft] = useState<AircraftTelemetry[]>([]);
   const [totalGlobal, setTotalGlobal] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState<number>(0);
@@ -183,6 +178,8 @@ export default function App(): JSX.Element {
     east: -4.0,
     zoom: 8
   });
+
+  const { weatherMode, setWeatherMode, weatherGrid, rainTileUrl, weatherLoading } = useWeatherLayer(viewport);
 
   const [flyToCommand, setFlyToCommand] = useState<{ lat: number; lon: number; zoom: number; ts: number } | null>(null);
   const [fitBoundsCommand, setFitBoundsCommand] = useState<{
@@ -406,48 +403,7 @@ export default function App(): JSX.Element {
     };
   }, [selectedHex]);
 
-  // 4. Meteorologia (Open-Meteo para Vento/Temp/Humidade + RainViewer para Chuva)
-  useEffect(() => {
-    if (weatherMode === 'none') return;
-    let cancelled = false;
-    setWeatherLoading(true);
-
-    if (weatherMode === 'rain') {
-      staerApi
-        .getRainRadar()
-        .then((info) => {
-          if (!cancelled) {
-            setRainTileUrl(info?.tile_url || null);
-            setWeatherLoading(false);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setWeatherLoading(false);
-        });
-    } else {
-      staerApi
-        .getWeatherGrid(viewport.south, viewport.north, viewport.west, viewport.east)
-        .then((grid) => {
-          if (!cancelled) {
-            setWeatherGrid(grid);
-            setWeatherLoading(false);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setWeatherLoading(false);
-        });
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    weatherMode,
-    Math.round(viewport.south),
-    Math.round(viewport.north),
-    Math.round(viewport.west),
-    Math.round(viewport.east)
-  ]);
+  // 4. Meteorologia gerida pelo hook useWeatherLayer(viewport)
 
   const handleViewportChange = useCallback((vp: MapViewport) => {
     setViewport(vp);

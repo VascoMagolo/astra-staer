@@ -5,7 +5,7 @@
   "description": "STAER — Sistema de Telemetria Modo S (SSR)",
   "scripts": {
     "build": "npm --prefix web install && npm --prefix web run build && npm --prefix worker install",
-    "deploy": "npx wrangler deploy",
+    "deploy": "npm --prefix worker run deploy",
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
     "worker:dev": "npm --prefix worker run dev",
