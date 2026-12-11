@@ -1,0 +1,136 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[a4paper,margin=2.0cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{parskip}
+
+\definecolor{staerBlue}{HTML}{1A73E8}
+\definecolor{staerDark}{HTML}{0F172A}
+\definecolor{staerMuted}{HTML}{475569}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=staerBlue,
+  urlcolor=staerBlue,
+  pdftitle={Relatório Técnico e Visual — STAER Flight Radar},
+  pdfauthor={STAER Telemetry Suite}
+}
+
+\title{\textbf{\color{staerDark}Relatório de Auditoria Técnica e Visual}\\
+\large STAER Flight Radar — Telemetria Modo S 1090 MHz, Radar Global \& Simulação 3D}
+\author{Ambiente em Produção: \url{https://astra-staer.vascomagolo.workers.dev/}}
+\date{Commit \texttt{fa0e7f7} · Verificado em Chrome (Desktop e Mobile)}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Este relatório documenta o estado funcional, desempenho de rede, arquitetura de interface e verificação visual em produção da plataforma \textbf{STAER Flight Radar} (\url{https://astra-staer.vascomagolo.workers.dev/}). A auditoria cobriu todas as vistas em desktop (\texttt{1440×900}) e mobile (\texttt{390×844}) após recarregamento completo sem cache, validando telemetria ADS-B em tempo real, camadas meteorológicas, análise de cobertura rádio (1090 MHz), replay histórico e simulação 3D interativa.
+\end{abstract}
+
+\section{Resumo de Métricas e Estado do Sistema}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Indicador} & \textbf{Resultado Verificado} \\
+\midrule
+Erros / Avisos de Consola & \textbf{0 erros, 0 avisos} (\texttt{<no console messages found>}) \\
+Pedidos HTTP (\texttt{127} inspecionados) & Todos os bundles, APIs, fotos e tiles em \texttt{200 OK} \\
+Tráfego Global em Tempo Real & \texttt{871 voos} ativos (\texttt{145} no ecrã desktop / \texttt{18} em mobile) \\
+Lista de Voos (\texttt{Lista de Voos}) & \texttt{250} linhas; recordes \texttt{45 925 ft}, \texttt{623 kt} e \texttt{204.3 km} DEE \\
+Análise RF (\texttt{DEE / ISEP 1090 MHz}) & \texttt{5} aeronaves DEE, alcance máx. \texttt{307.6 km}, \texttt{997} amostras (24h) \\
+Responsividade Mobile (\texttt{390×844}) & \texttt{scrollWidth === 390} sem cortes nem overflow horizontal \\
+\bottomrule
+\end{tabular}
+\caption{Indicadores globais recolhidos durante a auditoria em produção.}
+\end{table}
+
+\section{Arquitetura e Funcionalidades Implementadas}
+
+\begin{itemize}
+  \item \textbf{Frontend React + Vite otimizado}: separação de pacotes (\texttt{manualChunks}) para \texttt{maplibre}, \texttt{three}, \texttt{leaflet} e \texttt{react-vendor}, mantendo o chunk principal em \texttt{115.69 kB} (\texttt{32.55 kB} gzip) e \texttt{FlightSim3DView} em \texttt{53.75 kB} (\texttt{17.32 kB} gzip).
+  \item \textbf{Mapa Radar Global (13 hubs ADS-B) + Gaveta de Voo}: interpolação contínua de posição a cada segundo, busca em 13 polos globais sem HTTP 503, fotografia real, progresso e ETA da rota, METAR ao vivo, exportação \texttt{GeoJSON}/\texttt{KML}, régua geodésica e alertas sonoros opcionais.
+  \item \textbf{Camadas Meteorológicas (Open-Meteo)}: visualização de vento (partículas animadas), temperatura, humidade e chuva sobrepostas corretamente ao mapa radar.
+  \item \textbf{Simulação 3D em Tempo Real (MapLibre GL v6 + Three.js)}:
+    \begin{itemize}
+      \item Terreno DEM (AWS Terrarium) com compensação de elevação (\texttt{queryTerrainElevation}), edifícios 3D (OpenFreeMap Liberty) e 12 aeroportos/eixos de pista.
+      \item Modelos 3D esculpidos por família (narrowbody, widebody, B747 com corcova, quadrimotores, regionais T-tail, turboélices e helicópteros) com textura curva na fuselagem, portas, janelas, bordos em alumínio, lábios cromados nos motores, cúpula Satcom, turbinas/hélices animadas, beacons/strobes e inclinação lateral em curva (\emph{bank angle}).
+      \item Rotação livre \textbf{360° com Mouse 2} (botão direito), modo \textbf{Cockpit} com HUD aeronáutico (\texttt{HDG}, \texttt{SPD}, \texttt{ALT}, \texttt{VS}), \emph{contrail} 3D e tráfego próximo em tempo real num raio de \texttt{90 km} com etiquetas flutuantes clicáveis e alertas \textbf{TCAS} (\texttt{< 9.26 km} / \texttt{< 1 000 ft}).
+    \end{itemize}
+  \item \textbf{Análise RF 1090 MHz, Radar 3D e Replay/Offline}: diagrama polar 24h persistido em \texttt{localStorage}, gráfico RSSI vs.\ distância com tendência FSPL, deteção de sombra por setor azimutal, torre 3D ENU e reprodução de snapshots/importação JSON offline.
+\end{itemize}
+
+\section{Registo Visual — Desktop (\texttt{1440×900})}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{screenshots/report_01_radar_drawer.png}
+\caption{Mapa Radar com gaveta \texttt{FlightDrawer} aberta (\texttt{TAP1931 · CS-TPX}, \texttt{OPO → LIS}, METAR ao vivo e telemetria).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{screenshots/report_02_radar_weather.png}
+\caption{Camada meteorológica de \textbf{Vento} (Open-Meteo) com partículas animadas sobre o mapa radar.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{screenshots/report_03_sim3d_perseguicao.png}
+\caption{Simulação 3D (\texttt{BAW698 · A319}, \texttt{z16.4}) rodada 3/4 com Mouse 2, \emph{contrail} 3D, painel \textbf{Próximos (7)} aberto e modal inferior elevado.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{screenshots/report_04_sim3d_cockpit_city3d.png}
+\caption{Simulação 3D no modo \textbf{Cockpit} com HUD aeronáutico sobre mapa \textbf{Edifícios 3D} (OpenFreeMap).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{screenshots/report_05_radar3d.png}
+\caption{Torre \textbf{Radar 3D} em coordenadas ENU centradas na antena DEE / ISEP.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{screenshots/report_06_flights_list.png}
+\caption{\textbf{Lista de Voos} com estatísticas de frota, recordes ao vivo e alcance máximo DEE.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{screenshots/report_07_rf_analytics.png}
+\caption{\textbf{Análise RF} (\texttt{US08 — DEE / ISEP 1090 MHz}): diagrama polar 24h, dispersão RSSI/FSPL e análise azimutal.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{screenshots/report_08_replay_offline.png}
+\caption{\textbf{Replay Histórico \& Demonstração Offline} (\texttt{UC09 / UC10}).}
+\end{figure}
+
+\section{Registo Visual — Mobile (\texttt{390×844})}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[t]{0.47\textwidth}
+  \centering
+  \includegraphics[width=\textwidth]{screenshots/report_09_mobile_radar.png}
+  \caption{Mobile: Mapa Radar + \texttt{FlightDrawer} (\texttt{scrollWidth === 390}).}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.47\textwidth}
+  \centering
+  \includegraphics[width=\textwidth]{screenshots/report_10_mobile_sim3d.png}
+  \caption{Mobile: Simulação 3D (\texttt{TAP1931 · E190}, modal \texttt{bottom: 768 < 844}).}
+\end{minipage}
+\end{figure}
+
+\end{document}
