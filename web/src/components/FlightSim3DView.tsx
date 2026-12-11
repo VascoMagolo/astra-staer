@@ -4,11 +4,12 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 // @ts-ignore
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import * as THREE from 'three';
-import { ArrowLeft, Compass, Eye, Globe, Layers, Plane, Radar, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, Compass, Eye, Globe, Layers, Move, Plane, Radar, ZoomIn, ZoomOut } from 'lucide-react';
 import { AircraftEnrichedDetails, AircraftTelemetry } from '../../../shared/types';
 import { buildGreatCircleArc } from '../../../shared/radioMath';
 import { ThemeTokens, UiTheme } from '../theme';
 import { buildDetailedAircraftMesh, BuiltAircraftMesh, resolveAirframeFamily, resolveAirlineLivery } from './aircraft3dModels';
+import CockpitPfdOverlay from './CockpitPfdOverlay';
 
 interface Props {
   aircraft: AircraftTelemetry[];
@@ -20,7 +21,7 @@ interface Props {
   onBackToMap: () => void;
 }
 
-type SimCameraMode = 'chase' | 'cockpit' | 'orbit';
+type SimCameraMode = 'chase' | 'cockpit' | 'orbit' | 'free';
 type SimMapStyle = 'satellite' | 'city3d';
 
 const SATELLITE_STYLE: maplibregl.StyleSpecification = {
@@ -426,7 +427,10 @@ export default function FlightSim3DView({
     });
     map.on('dragstart', (e: any) => {
       if (e?.originalEvent && e.originalEvent.button === 0 && !e.originalEvent.ctrlKey) {
-        if (cameraModeRef.current === 'orbit') freePanModeRef.current = true;
+        if (cameraModeRef.current === 'orbit' || cameraModeRef.current === 'chase') {
+          freePanModeRef.current = true;
+          setCameraMode('free');
+        }
       }
       markUserGesture(350);
     });
@@ -848,18 +852,24 @@ export default function FlightSim3DView({
 
     let rafId = 0;
     let lastCamMs = 0;
+    let lastOrbitStepMs = 0;
+    let smoothElevM: number | null = null;
     let repaintTimer = 0;
     let lastLabelUpdateMs = 0;
     const terrainCache = new Map<string, { elev: number; ts: number }>();
-    const camIntervalMs = isCompactMobile ? 48 : 33;
+    const camIntervalMs = isCompactMobile ? 22 : 14;
     const tickCamera = (now: number) => {
       rafId = requestAnimationFrame(tickCamera);
       const mode = cameraModeRef.current;
-      // Pausa durante arraste com Mouse 2, zoom, ou se o utilizador fez pan livre em Órbita
-      if (isUserGestureRef.current || isRightDraggingRef.current) return;
-      if (mode === 'orbit' && freePanModeRef.current) return;
+      // Vista Livre ou gesto manual do utilizador: câmara totalmente solta sem lutar contra o rato/toque
+      if (mode === 'free' || freePanModeRef.current || isUserGestureRef.current || isRightDraggingRef.current) {
+        lastOrbitStepMs = now;
+        return;
+      }
       if (now - lastCamMs < camIntervalMs) return;
+      const dtSec = lastOrbitStepMs > 0 ? Math.min(0.08, Math.max(0.008, (now - lastOrbitStepMs) / 1000)) : 0.016;
       lastCamMs = now;
+      lastOrbitStepMs = now;
 
       const pose = getInterpolatedPose();
       const cz = map.getZoom();
@@ -872,12 +882,15 @@ export default function FlightSim3DView({
       const altRatio = Math.min(1, Math.max(0, aglRealM / 11500));
       const maxHoverForZoom = tileMeters * (0.14 + 0.48 * Math.pow(altRatio, 0.72));
       const visualHoverM = pose.altM <= 15 ? 3 : Math.max(12, Math.min(aglRealM, maxHoverForZoom));
-      const cameraElevM = terrainElevM + visualHoverM * 0.9;
+      const rawCameraElevM = terrainElevM + visualHoverM * 0.9;
+      const damp = 1 - Math.exp(-8 * dtSec);
+      smoothElevM = smoothElevM === null ? rawCameraElevM : smoothElevM + (rawCameraElevM - smoothElevM) * damp;
+      const cameraElevM = smoothElevM;
       let targetLon = pose.lon;
       let targetLat = pose.lat;
 
       if (mode === 'orbit') {
-        orbitBearingOffsetRef.current = (orbitBearingOffsetRef.current + 0.42) % 360;
+        orbitBearingOffsetRef.current = (orbitBearingOffsetRef.current + 14 * dtSec) % 360;
       }
 
       const bearing = pose.track + orbitBearingOffsetRef.current;
@@ -1012,59 +1025,13 @@ export default function FlightSim3DView({
         ))}
       </div>
 
-      {/* HUD AERONÁUTICO (MODO COCKPIT PFD) */}
+      {/* HUD AERONÁUTICO REALISTA (MODO COCKPIT PFD) */}
       {cameraMode === 'cockpit' && activeAc && (
-        <div
-          id="staer-sim3d-cockpit-hud"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            pointerEvents: 'none',
-            zIndex: 15,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}
-        >
-          <div
-            style={{
-              width: 'min(380px, 84%)',
-              padding: '14px 18px',
-              borderRadius: 16,
-              border: '1px solid rgba(52, 211, 153, 0.45)',
-              backgroundColor: 'rgba(6, 24, 18, 0.32)',
-              color: '#34d399',
-              fontFamily: 'monospace',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 10
-            }}
-          >
-            <div style={{ fontSize: '0.78rem', fontWeight: 700, letterSpacing: 1.5, borderBottom: '1px solid rgba(52,211,153,0.45)', paddingBottom: 3 }}>
-              HDG {typeof activeAc.track === 'number' ? `${Math.round(activeAc.track).toString().padStart(3, '0')}°` : '---'}
-            </div>
-            <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.82rem', fontWeight: 700 }}>
-              <div style={{ padding: '4px 8px', border: '1px solid rgba(52,211,153,0.45)', borderRadius: 6 }}>
-                SPD {spdKt !== null ? `${spdKt} KT` : '---'}
-              </div>
-              <div
-                style={{
-                  width: 68,
-                  height: 2,
-                  backgroundColor: '#34d399',
-                  transform: `translateY(${Math.max(-14, Math.min(14, -(activeAc.vert_rate ?? 0) / 220))}px)`
-                }}
-              />
-              <div style={{ padding: '4px 8px', border: '1px solid rgba(52,211,153,0.45)', borderRadius: 6, textAlign: 'right' }}>
-                ALT {altFt !== null ? `${altFt.toLocaleString()} FT` : '---'}
-              </div>
-            </div>
-            <div style={{ fontSize: '0.7rem', opacity: 0.9 }}>
-              VS {typeof activeAc.vert_rate === 'number' ? `${activeAc.vert_rate > 0 ? '+' : ''}${activeAc.vert_rate} FPM` : '0 FPM'}
-            </div>
-          </div>
-        </div>
+        <CockpitPfdOverlay
+          aircraft={activeAc}
+          details={selectedDetails}
+          isCompactMobile={typeof window !== 'undefined' && window.innerWidth < 768}
+        />
       )}
 
       {/* BARRA SUPERIOR RESPONSIVA (DESKTOP + MOBILE) */}
@@ -1154,7 +1121,8 @@ export default function FlightSim3DView({
               [
                 { id: 'chase', label: 'Perseguição', icon: <Plane size={12} /> },
                 { id: 'cockpit', label: 'Cockpit', icon: <Eye size={12} /> },
-                { id: 'orbit', label: 'Órbita', icon: <Compass size={12} /> }
+                { id: 'orbit', label: 'Órbita', icon: <Compass size={12} /> },
+                { id: 'free', label: 'Livre', icon: <Move size={12} /> }
               ] as Array<{ id: SimCameraMode; label: string; icon: JSX.Element }>
             ).map((m) => (
               <button
@@ -1164,10 +1132,12 @@ export default function FlightSim3DView({
                     ? 'Centrar atrás do avião · Botão Direito (Mouse 2) roda 360°'
                     : m.id === 'orbit'
                     ? 'Órbita 360° contínua · Botão Direito ajusta ângulo'
-                    : 'Vista da cabine'
+                    : m.id === 'free'
+                    ? 'Câmara livre pelo mapa 3D · Arraste para explorar'
+                    : 'Vista da cabine com instrumentos PFD'
                 }
                 onClick={() => {
-                  freePanModeRef.current = false;
+                  freePanModeRef.current = m.id === 'free';
                   if (m.id === 'chase' || m.id === 'cockpit') {
                     orbitBearingOffsetRef.current = 0;
                     orbitPitchRef.current = null;
