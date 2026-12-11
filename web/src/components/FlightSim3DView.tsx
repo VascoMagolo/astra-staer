@@ -1035,11 +1035,12 @@ export default function FlightSim3DView({
         ))}
       </div>
 
-      {/* HUD AERONÁUTICO REALISTA (MODO COCKPIT PFD) */}
+      {/* VISTA DO COCKPIT DO PILOTO (JANELAS + PAINEL SUPERIOR + MCP + PFD + EICAS + ND) */}
       {cameraMode === 'cockpit' && activeAc && (
         <CockpitPfdOverlay
           aircraft={activeAc}
           details={selectedDetails}
+          nearbyTraffic={nearbyList}
           isCompactMobile={typeof window !== 'undefined' && window.innerWidth < 768}
         />
       )}
@@ -1358,8 +1359,8 @@ export default function FlightSim3DView({
         </div>
       )}
 
-      {/* INSTRUMENTOS DE SIMULAÇÃO + MODELO/FOTO REAL (POSICIONADO BEM ACIMA DA BORDA INFERIOR) */}
-      {activeAc && (
+      {/* INSTRUMENTOS DE SIMULAÇÃO + MODELO/FOTO REAL (OCULTO NO COCKPIT PARA DAR LUGAR AO TABLIER COMPLETO) */}
+      {activeAc && cameraMode !== 'cockpit' && (
         <div
           id="staer-sim3d-hud"
           style={{
