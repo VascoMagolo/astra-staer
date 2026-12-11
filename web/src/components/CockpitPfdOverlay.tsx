@@ -78,7 +78,7 @@ export default function CockpitPfdOverlay({ aircraft, details, isCompactMobile }
       {/* Glareshield + Primary Flight Display (PFD) */}
       <div
         style={{
-          marginBottom: isCompactMobile ? 76 : 74,
+          marginBottom: isCompactMobile ? 196 : 164,
           width: isCompactMobile ? 'min(360px, 94vw)' : 'min(480px, 90vw)',
           padding: isCompactMobile ? '8px 10px' : '10px 14px',
           borderRadius: 14,
