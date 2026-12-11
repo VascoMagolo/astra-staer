@@ -969,6 +969,14 @@ export default {
       }
 
       const outHeaders = new Headers(assetRes.headers);
+      outHeaders.set('X-Content-Type-Options', 'nosniff');
+      outHeaders.set('X-Frame-Options', 'DENY');
+      outHeaders.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+      outHeaders.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+      outHeaders.set(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; child-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src * data: blob:; connect-src *; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+      );
       if (url.pathname.startsWith('/assets/')) {
         outHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
       } else if (cType.includes('text/html') || url.pathname === '/' || url.pathname.endsWith('.html')) {
