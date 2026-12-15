@@ -1,15 +1,16 @@
-# US07 — Recolha e Ingestão Local de Posições (UC07)
+# US07 — Execução local e armazenamento SQLite
 
-## 1. Descrição
-Como **Temporizador Local / Daemon**, o sistema deve recolher a cada 2 segundos o `aircraft.json` do recetor do DEE, validar a integridade dos dados, calcular as variáveis espaciais face à antena e gravar na base de dados SQLite em modo WAL com proteção por Circuit Breaker.
+O backend opcional [server.py](../../server.py) expõe a API FastAPI em `localhost:8000` e usa SQLite para cache/histórico local. O Vite encaminha `/api` para essa porta por omissão. O serviço local é uma alternativa de desenvolvimento; não é o backend de produção Cloudflare.
 
----
+Para o iniciar:
 
-## 2. Diagramas
-- **SD-04 (Desenho de Sequência):** [sd_04_local_ingestion.puml](file:///C:/Users/vasco/Documents/astra/docs/us07_local_ingestion/sd_04_local_ingestion.puml) | [sd_04_local_ingestion.svg](file:///C:/Users/vasco/Documents/astra/docs/us07_local_ingestion/sd_04_local_ingestion.svg)
+```powershell
+python server.py
+npm run web:dev
+```
 
----
+O repositório também contém configuração de SQLite para a execução local. Não se deve confundir esse armazenamento com a gravação cloud agendada, que usa Supabase. Esta documentação não pressupõe um daemon independente com Circuit Breaker nem promete persistência contínua quando o servidor local está parado.
 
-## 3. Garantias Técnicas
-- Modo Write-Ahead Logging (`PRAGMA journal_mode=WAL;`): leitura concorrente ilimitada pela API sem contenção com inserções.
-- Proteção da fonte: Circuit Breaker que abre após 5 falhas consecutivas e aplica backoff com jitter.
+## Diagrama
+
+- [SD de processamento local](sd_04_local_ingestion.puml)

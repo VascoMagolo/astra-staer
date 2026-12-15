@@ -1,140 +1,103 @@
-# Arquitetura de Sistemas, Serviços, APIs, Base de Dados, Docker e Three.js
-## Sistema de Telemetria Modo S (STAER) — Engenharia de Telecomunicações e Informática
+# Arquitetura e serviços
 
-Este documento consolida a análise detalhada e a especificação técnica para os requisitos do **Trabalho 2 de STAER**, integrando as diretrizes do enunciado académico e o modelo de engenharia do Processo Unificado (Larman).
+## Visão geral
 
----
+O STAER tem um cliente web React/TypeScript e dois caminhos de execução para a API:
 
-## 1. Levantamento e Análise Comparativa de APIs Aeronáuticas
+1. **Cloud:** Cloudflare Worker serve a SPA, disponibiliza a API REST, agrega fontes externas e executa o Cron de snapshots; o Supabase PostgreSQL guarda o histórico.
+2. **Local:** `server.py` disponibiliza uma API FastAPI em `localhost:8000`, consulta fontes de tráfego e mantém cache/histórico SQLite para desenvolvimento e operação local.
 
-O recetor de bancada do DEE (`dump1090`) disponibiliza apenas o estado bruto de rádio Modo S/ADS-B (`aircraft.json` e `receiver.json`). Para transformar telemetria bruta numa plataforma ao nível do *Flightradar24*, é necessário **enriquecimento multi-fonte** respeitando a restrição estrita de **custo zero (C-03)** e fiabilidade operacional.
+O frontend escolhe a API relativa ao host no browser. O cliente Capacitor aponta por omissão para o Worker publicado.
 
-### 1.1 Matriz de APIs e Fontes de Dados
+```text
+Browser / Android Capacitor
+           │ HTTPS / JSON
+           ▼
+Cloudflare Worker ───────► fontes de tráfego e enriquecimento
+      │                    OpenSky, adsb.fi, dump1090, APIs meteo
+      └── Cron (1 min) ───► Supabase PostgreSQL (snapshots)
 
-| Serviço / API | Dados Fornecidos | Autenticação / Quota | Latência / Fiabilidade | Conformidade Custo Zero & Termos |
-| :--- | :--- | :--- | :--- | :--- |
-| **dump1090 DEE** *(Fonte Primária)* | Hex ICAO, altitude (baro/geom), velocidade, rumo, taxa vertical, squawk, RSSI (dBFS). | Aberto na rede do polo / proxy HTTPS. Polling a cada 2–5s. | $< 30\text{ ms}$ (rede local/proxy). | Obrigatório pelo enunciado da UC. |
-| **adsbdb.com API** *(Enriquecimento Principal)* | Matrícula, modelo (ex: A320-214), fabricante, operador (TAP), rota por *callsign* (origem/destino ICAO e IATA). | 100% Gratuito. Sem API Key. Rate limit generoso (~10 req/s). | $\sim 100\text{ ms}$ HTTP REST. | Excelente para cache-aside local. |
-| **Planespotters.net API** *(Fotografias)* | Fotografias reais da aeronave exata (por hex ICAO ou matrícula), link HD e créditos do fotógrafo. | Gratuito para fins académicos/não-comerciais. Sem chave. Endpoint `/pub/photos/hex/{hex}`. | $\sim 200\text{ ms}$. Exige atribuição visível na UI. | Cumpre requisito L-02 e U-04. |
-| **AviationWeather.gov** *(Meteorologia)* | Boletins METAR e TAF dos aeroportos de origem/destino (vento, visibilidade, QNH barométrico). | Gratuito, API pública da NOAA/NWS dos EUA. Endpoint `/api/data/metar?ids={icao}&format=json`. | $\sim 80\text{ ms}$. | Permite corrigir altitude barométrica para geométrica. |
-| **OpenSky Network REST API** *(Rede Comunitária)* | Telemetria ADS-B global e base de metadados de registo de aeronaves (OpenSky Database). | Gratuito para uso académico (400 req/dia anónimo, 4000 req/dia registado). | $\sim 300\text{ ms}$. | Ideal como fonte comunitária secundária (F-13) e fallback. |
-| **OurAirports.com Open Dataset** *(Aeródromos)* | Base de dados de 70.000+ aeroportos mundiais (coordenadas de pistas, elevação, códigos ICAO/IATA). | Open Data (Domínio Público / CC0). Download em SQLite/CSV para consulta 100% local. | $0\text{ ms}$ (embutido na BD local). | Garante funcionamento da inferência de aproximação em modo offline. |
-| **OpenFreeMap / Protomaps / OSM** *(Cartografia)* | Tiles vetoriais e raster de alta performance para o mapa base sem restrições nem marcas de água pagas. | Gratuito, open-source, sem necessidade de cartão de crédito nem tokens Mapbox. | CDNs ultrarrápidos ou MBTiles local. | Cumpre requisito de demonstração offline (R-03 / UC10). |
-
----
-
-## 2. Arquitetura de Microsserviços e Contentorização com Docker
-
-Para garantir portabilidade total, reprodutibilidade de ensaios e separação de responsabilidades, o ecossistema STAER é desenhado em microsserviços contentorizados através de `docker-compose`.
-
-```
-                             ┌──────────────────────────────────────┐
-                             │       DOCKER COMPOSE NETWORK         │
-                             │            (staer-net)               │
-                             └──────────────────┬───────────────────┘
-                                                │
-         ┌────────────────────────┬─────────────┴───────────────┬────────────────────────┐
-         │                        │                             │                        │
-         ▼ (Port 8000)            ▼ (Port 80)                   ▼ (Port 5432)            ▼ (Port 6379)
-┌──────────────────┐    ┌──────────────────┐          ┌──────────────────┐    ┌──────────────────┐
-│  staer-backend   │    │  staer-frontend  │          │  staer-database  │    │   staer-cache    │
-│  FastAPI 0.115+  │    │  Three.js 3D &   │          │  PostgreSQL 16   │    │   Redis 7 Alpine │
-│  Python 3.14     │    │  MapLibre UI     │          │  TimescaleDB     │    │  (Pub/Sub & Fast │
-│  (Ingestor + WS) │    │  (Nginx Alpine)  │          │  PostGIS         │    │   Telemetry TTL) │
-└────────┬─────────┘    └────────┬─────────┘          └────────┬─────────┘    └──────────────────┘
-         │                       │                             │
-         └───────────┬───────────┘                             │
-                     ▼                                         ▼
-         ┌───────────────────────┐                    ┌──────────────────┐
-         │ Volume: ./data        │                    │ Volume:          │
-         │ - staer_radar.db      │                    │ pgdata_telemetry │
-         │ - mbtiles/            │                    └──────────────────┘
-         │ - snapshots/          │
-         └───────────────────────┘
+Browser ── /api via Vite ─► FastAPI local ─► SQLite e fontes externas
 ```
 
-### 2.1 Descrição dos Serviços
+## Componentes
 
-1. **`staer-backend` (Motor Principal em Python):**
-   - **Ingestor Daemon:** Loop assíncrono (`asyncio` + `httpx`) que recolhe `aircraft.json` a cada 2 segundos.
-   - **Circuit Breaker:** Protege o servidor do professor contra sobrecarga. Se ocorrerem 5 erros consecutivos, abre o circuito e aplica backoff exponencial com *jitter*.
-   - **Streaming Engine:** Servidor WebSocket nativo emitindo pacotes de telemetria a 60 FPS para interpolação suave no frontend Three.js.
-   - **Módulo Eletromagnético & Rádio:** Executa os cálculos de Haversine, Slant Range 3D, Azimute, FSPL e atenuação construtiva $\Delta L$.
+| Componente | Implementação | Responsabilidade |
+| --- | --- | --- |
+| `web/` | React 18, TypeScript, Vite | Interface, estado, pesquisa, filtros e visualizações |
+| Mapa de radar | Leaflet | Cartografia 2D, marcadores, rotas, rasto, anéis DEE e ferramentas do mapa |
+| Radar local 3D | Three.js | Tráfego próximo da estação, altitude e interpolação dos alvos |
+| Simulação 3D | MapLibre GL + camada custom Three.js | Mapa/terreno, modelo de aeronave, câmaras e tráfego próximo |
+| `shared/` | TypeScript | Tipos, cliente HTTP e cálculos partilhados |
+| `worker/` | Cloudflare Workers | API de produção, cache de borda, assets e gravação agendada |
+| Supabase | PostgreSQL + migrações SQL | Snapshots e tabelas de telemetria/metadados |
+| `server.py` | FastAPI + SQLite | Execução local e API compatível com o cliente web |
+| `web/android/` | Capacitor + projeto Android | Empacota a aplicação web para Android |
 
-2. **`staer-frontend` (Visualizador 3D & Interface de Controlo):**
-   - Servidor Nginx servindo a SPA com suporte a WebGL 2.0 / Three.js e MapLibre GL.
-   - Permite alternar instantaneamente entre vista cartográfica 2D e vista tridimensional em Radar 3D (estilo Torre de Controlo).
-   - Suporta modo PWA com Service Workers para instalação em telemóvel Android.
+O projeto não usa Cloudflare Pages, D1, R2, Redis ou TimescaleDB na implementação descrita aqui. O Worker serve os assets estáticos e o Supabase substitui o armazenamento de snapshots em R2.
 
-3. **`staer-database` (Persistência Analítica Escalável):**
-   - PostgreSQL 16 com extensões **TimescaleDB** (para hipertabelas de telemetria de alta frequência) e **PostGIS** (para consultas espaciais de cones de visibilidade e aproximação a aeroportos).
-   - *Nota de Engenharia:* Mantém-se compatibilidade total com o repositório **SQLite 3 em modo WAL** para que o sistema possa ser executado em modo *Zero-Dependency Standalone* sem Docker durante a defesa presencial.
+## Visualizações e funcionalidades
 
-4. **`staer-cache` (Redis 7 - Opcional):**
-   - Cache em memória ultrarrápida (TTL de 2 segundos) para garantir respostas $< 5\text{ ms}$ em p95 e distribuição de eventos por Pub/Sub entre ingestor e múltiplos clientes conectados.
+### Mapa Radar 2D
 
----
+- Âmbitos de tráfego **Mundo**, **Regional** e **DEE Porto**.
+- Cartografia Esri escura/clara, referência da estação e anéis de 25, 50 e 100 NM.
+- Marcadores coloridos pela altitude e orientados pelo rumo; seleção, etiquetas prioritárias, rotas e rasto da aeronave selecionada.
+- Culling por viewport e limite de marcadores (500 no desktop, 220 em ecrãs móveis); dead reckoning interpola a posição entre atualizações.
+- Régua geodésica entre dois pontos, GPS do observador e overlays de meteorologia.
 
-## 3. Estratégia de Base de Dados Dual: SQLite WAL vs. PostgreSQL/TimescaleDB
+### Radar 3D local
 
-O sistema adota o padrão **Repository Pattern** (`AircraftRepositoryInterface`), permitindo chavear de forma transparente entre duas implementações:
+Mostra aeronaves num raio local limitado, converte latitude/longitude para coordenadas ENU relativas ao recetor e representa altitude, rumo, vetor de direção, etiqueta de alvos prioritários e linha vertical até ao plano do radar. A posição é interpolada com `requestAnimationFrame`. O código reutiliza os objetos Three.js quando a apresentação do alvo não mudou.
 
-### 3.1 Modo Local / Standalone (SQLite 3 com WAL)
-- **Objetivo:** Cumprimento do enunciado académico com dependência zero de serviços externos.
-- **Configuração:** `PRAGMA journal_mode=WAL;` e `PRAGMA synchronous=NORMAL;`.
-- **Vantagem:** Leituras concorrentes pelo FastAPI nunca bloqueiam as escritas do ingestor assíncrono.
-- **Ficheiro:** `data/staer_radar.db` (armazenado em disco local, portável numa pen drive).
+### Simulação de voo 3D
 
-### 3.2 Modo Dockerizado / Análise Pesada (PostgreSQL + TimescaleDB + PostGIS)
-- **Hipertabela de Posições:** Particionamento temporal automático de `positions` por intervalos de 1 dia com compressão colunar nativa após 24 horas.
-- **Indexação Espacial R-Tree:** Índice GiST em coordenadas geográficas `geom` para queries ultraeficientes como: *"Encontrar todas as aeronaves que cruzaram o setor $45^\circ-55^\circ$ nos últimos 7 dias"*.
-- **Agregações Contínuas:** Vistas materializadas automáticas calculando o percentil 90 ($P_{90}$) de potência normalizada e alcance máximo por hora.
+MapLibre GL apresenta cartografia satélite ou estilo urbano com edifícios 3D e terreno. Uma camada Three.js desenha o modelo correspondente à família e pintura estimadas da aeronave. Há câmaras Perseguição, Cockpit, Órbita e Livre, HUD/PFD simulado, rasto, tráfego próximo com etiquetas e avisos TCAS. A vista Cockpit sobrepõe uma moldura panorâmica com pilares e reflexo do para-brisas, painel superior, glareshield/MCP, ecrãs dos dois pilotos (PFD/ND), painel central e comandos de voo estilizados. Velocidade, rumo e altitude vêm da telemetria disponível; atitude, comandos e parâmetros de motor estão identificados como simulados ou estimados. Trata-se de visualização ilustrativa, não de um simulador certificado.
 
----
+## Dados e processamento
 
-## 4. Visualização 3D e Animações com Three.js
+- O Worker obtém tráfego global da OpenSky, tráfego regional de `adsb.fi` e contactos da estação DEE através de `dump1090`; o âmbito selecionado determina as fontes e filtros.
+- A API limita e ordena resultados, inclui origem (`opensky`, `adsb_fi`, `rx_dee`) e pode servir dados em cache.
+- Os detalhes da aeronave combinam dados disponíveis de adsbdb, hexdb, Planespotters e OpenSky Tracks.
+- Meteorologia: grelha Open-Meteo para vento/temperatura/humidade, RainViewer para precipitação, e METAR de AviationWeather.gov com fallback disponível no Worker.
+- A API local FastAPI é uma alternativa de execução e utiliza SQLite; não é um serviço Cloudflare nem a base de dados de produção.
 
-A utilização do Three.js transforma a telemetria Modo S numa experiência tridimensional de elevado impacto visual, permitindo avaliar a altitude real, os cones de cobertura da antena e a perda por obstáculos físicos.
+## API HTTP
 
-### 4.1 Sistema de Coordenadas Tridimensional Local (ENU — East, North, Up)
+Os endpoints são servidos pelo Worker e pela API local. O contrato efetivo deve ser confirmado em [shared/api.ts](../../shared/api.ts), [worker/src/index.ts](../../worker/src/index.ts) e [server.py](../../server.py).
 
-Para posicionar os aviões no espaço 3D do Three.js em torno da antena recetora do DEE:
-1. **Origem do Mundo 3D $(0, 0, 0)$:** Posição geodésica da Antena do DEE $(\phi_{\text{Rx}}, \lambda_{\text{Rx}}, h_{\text{Rx}})$.
-2. **Conversão Geodésica para Plano Tangente Local (ENU):**
-   $$\Delta x = R \cdot (\lambda_{\text{Tx}} - \lambda_{\text{Rx}}) \cdot \cos\left(\frac{\phi_{\text{Tx}} + \phi_{\text{Rx}}}{2}\right) \cdot \frac{\pi}{180}$$
-   $$\Delta z = - R \cdot (\phi_{\text{Tx}} - \phi_{\text{Rx}}) \cdot \frac{\pi}{180}$$
-   $$\Delta y = \frac{h_{\text{Tx}} - h_{\text{Rx}}}{\text{escala}}$$
-   *(onde $R = 6371\text{ km}$, $\Delta x$ é Este, $-\Delta z$ é Norte e $\Delta y$ é Altitude).*
+| Método e rota | Uso |
+| --- | --- |
+| `GET /api/health` | Diagnóstico dos serviços/fontes |
+| `GET /api/receiver` | Coordenadas e metadados da estação |
+| `GET /api/live-traffic` | Telemetria; parâmetros incluem `scope`, centro/distância, limites do viewport, zoom, `min_alt`, `max_alt`, `operator` e `min_rssi` |
+| `GET /api/aircraft/:hex` | Metadados, fotografia, rota e trilho; `callsign` opcional |
+| `GET /api/weather-grid` | Grelha meteorológica para limites geográficos |
+| `GET /api/metar?ids=...` | METAR dos identificadores ICAO pedidos |
+| `GET /api/rain-radar` | URL e timestamp da camada RainViewer |
+| `GET /api/snapshots?limit=...` | Snapshots Supabase/SQLite para Replay |
 
-### 4.2 Recursos Visuais e Animações Implementados
+## Armazenamento e agendamento
 
-1. **Interpolação Suave a 60 FPS (Hermite / Spherical Slerp):**
-   - O radar recebe mensagens a cada 2–5 segundos. O motor Three.js calcula um vetor de velocidade $(\vec{v})$ e interpola suavemente a posição e o rumo (`track`) em cada quadro do `requestAnimationFrame`, eliminando qualquer efeito de salto ("engasgo").
-2. **Orientação Tridimensional da Aeronave:**
-   - **Yaw (Guinada):** Orientado diretamente pelo rumo (`track` em graus).
-   - **Pitch (Arfagem):** Calculado dinamicamente com base na taxa vertical de subida/descida ($\text{vertical\_rate}$ em ft/min):
-     $$\text{pitch} = \arctan\left(\frac{\text{vertical\_rate}}{\text{ground\_speed}}\right)$$
-   - **Roll (Rolamento):** Inclinado dinamicamente quando a aeronave está em curva ($\Delta\text{heading} / \Delta t$).
-3. **Fitas de Rasto e Trajetória (Ribbon Trail com Shader de Gradiente):**
-   - Criação de uma fita de geometria dinâmica (`THREE.BufferGeometry`) que desenha os últimos 50 pontos da aeronave.
-   - Cor codificada dinamicamente:
-     - **Modo Altitude:** Do verde/azul ($< 3000\text{ ft}$) ao magenta ($> 30\,000\text{ ft}$).
-     - **Modo RSSI:** Do vermelho fraco ($-25\text{ dBFS}$) ao verde forte ($-3\text{ dBFS}$).
-4. **Cúpula de Cobertura Eletromagnética e Zonas Cegas:**
-   - Cúpula semitransparente em Three.js simulando o alcance teórico de linha de vista (*Line of Sight* / horizonte rádio).
-   - Representação visual em 3D dos setores atenuados pelas paredes de betão armado do edifício do DEE.
+O Worker dispara um Cron a cada minuto. Quando a configuração Supabase está disponível, lê o JSON do recetor DEE, insere um snapshot em `snapshots` e atualiza os registos de aeronaves. A migração PostgreSQL encontra-se em [supabase/migrations/20261124_init_staer.sql](../../supabase/migrations/20261124_init_staer.sql).
 
----
+Na execução local, `server.py` usa SQLite. A API também oferece `/api/snapshots` para o Replay. O histórico do gráfico RF do cliente é guardado separadamente no `localStorage` do browser, com janela de retenção de 24 horas.
 
-## 5. Modelo Matemático de Cobertura Rádio e Perdas Construtivas
+## Desempenho
 
-Conforme exigido pelo enunciado ("realçando a existência de pormenores construtivos capazes de atenuar ou bloquear os sinais radio elétricos"):
+- O mapa 2D restringe marcadores ao viewport e aplica um limite de densidade; durante animações de zoom, adia as alterações de marcadores.
+- O radar 3D retém malhas inalteradas e atualiza os seus alvos, evitando reconstrução completa em cada resposta de tráfego.
+- Os ícones/ tooltips Leaflet são regenerados apenas quando mudam os dados visuais que os compõem.
+- O Worker usa cache de borda para reduzir pedidos e trabalho repetido a fontes externas.
+- O mapa usa tiles/terreno externos; disponibilidade e latência desses fornecedores podem afetar a experiência visual mesmo quando a API de tráfego está operacional.
 
-1. **Atenuação em Espaço Livre (FSPL a 1090 MHz):**
-   $$\text{FSPL (dB)} = 20\log_{10}(d_{\text{km}}) + 20\log_{10}(1090) + 32.44 = 20\log_{10}(d_{\text{km}}) + 93.18$$
-2. **Potência Normalizada:**
-   $$P_{\text{norm}} = \text{RSSI (dBFS)} + 20\log_{10}(d_{\text{km}})$$
-   *(Numa direção desobstruída e no mesmo ganho, $P_{\text{norm}}$ mantém-se constante).*
-3. **Atenuação Relativa de Setor ($\Delta L$):**
-   $$\Delta L_{\text{setor}} = P_{\text{norm, referência}} - P_{\text{norm, setor}}$$
-   - Se um setor apontar para uma parede de betão armado ou pilar de aço, $\Delta L$ situar-se-á entre **$18\text{ dB}$ e $28\text{ dB}$**, resultando numa **zona cega** claramente identificada no relatório.
+## Executar localmente
+
+```powershell
+npm --prefix web ci
+npm --prefix worker ci
+python server.py
+npm run web:dev
+```
+
+Por omissão, o Vite encaminha `/api` para `localhost:8000`. Para testar o Worker local, usa `npm --prefix worker run dev -- --port 8000`. Os passos de configuração e publicação estão no [guia de alojamento](../DEPLOYMENT_SUPABASE_CLOUDFLARE.md).

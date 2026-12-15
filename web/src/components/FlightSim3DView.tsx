@@ -44,8 +44,18 @@ const SATELLITE_STYLE: maplibregl.StyleSpecification = {
     }
   },
   layers: [
-    { id: 'esri-imagery-layer', type: 'raster', source: 'esri-imagery' },
-    { id: 'esri-labels-layer', type: 'raster', source: 'esri-labels', paint: { 'raster-opacity': 0.85 } }
+    {
+      id: 'esri-imagery-layer',
+      type: 'raster',
+      source: 'esri-imagery',
+      paint: { 'raster-fade-duration': 0 }
+    },
+    {
+      id: 'esri-labels-layer',
+      type: 'raster',
+      source: 'esri-labels',
+      paint: { 'raster-opacity': 0.85, 'raster-fade-duration': 0 }
+    }
   ]
 };
 
@@ -70,13 +80,14 @@ const SIM_HUB_AIRPORTS: Array<{ code: string; lat: number; lon: number; rwyHdg: 
   { code: 'RJTT', lat: 35.5494, lon: 139.7798, rwyHdg: 158 }
 ];
 
-function animateAircraftParts(built: BuiltAircraftMesh, family: string, nowMs: number) {
+function animateAircraftParts(built: BuiltAircraftMesh, family: string, nowMs: number, deltaSeconds: number) {
+  const rotationStep = 21 * deltaSeconds;
   for (const rot of built.rotors) {
-    if (family === 'helicopter') rot.rotation.z += 0.25;
-    else rot.rotation.y += 0.35;
+    if (family === 'helicopter') rot.rotation.z += rotationStep * (0.25 / 0.35);
+    else rot.rotation.y += rotationStep;
   }
   for (const fan of built.fans) {
-    fan.rotation.y += 0.38;
+    fan.rotation.y += rotationStep * (0.38 / 0.35);
   }
   const beaconOn = nowMs % 1100 < 170;
   for (const b of built.beacons) {
@@ -87,6 +98,25 @@ function animateAircraftParts(built: BuiltAircraftMesh, family: string, nowMs: n
   for (const s of built.strobes) {
     s.visible = strobeOn;
   }
+}
+
+function resolveAircraftManufacturer(manufacturer?: string | null, typeCode?: string | null): string | null {
+  const name = manufacturer?.trim();
+  if (name) {
+    const normalizedName = name.toUpperCase();
+    if (normalizedName.includes('AIRBUS')) return 'Airbus';
+    if (normalizedName.includes('BOEING')) return 'Boeing';
+    if (normalizedName.includes('EMBRAER')) return 'Embraer';
+    if (normalizedName.includes('ATR')) return 'ATR';
+    return name;
+  }
+
+  const code = (typeCode || '').toUpperCase().trim();
+  if (/^(A[23]|A3[1458]|BCS)/.test(code)) return 'Airbus';
+  if (/^(B7|B38|C17)/.test(code)) return 'Boeing';
+  if (/^(E135|E145|E17|E19)/.test(code)) return 'Embraer';
+  if (/^AT[4-7]/.test(code)) return 'ATR';
+  return null;
 }
 
 interface Nearby3DAircraft {
@@ -121,13 +151,13 @@ export default function FlightSim3DView({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const styleReadyRef = useRef(false);
   const lastValidAcRef = useRef<AircraftTelemetry | null>(null);
-  const styleInitializedRef = useRef(false);
   const isUserGestureRef = useRef(false);
   const userGestureTimerRef = useRef<number | null>(null);
   const orbitBearingOffsetRef = useRef<number>(0);
   const orbitPitchRef = useRef<number | null>(null);
   const isRightDraggingRef = useRef<boolean>(false);
   const freePanModeRef = useRef<boolean>(false);
+  const mapStyleRef = useRef<SimMapStyle>('satellite');
 
   const [cameraMode, setCameraMode] = useState<SimCameraMode>('chase');
   const [mapStyle, setMapStyle] = useState<SimMapStyle>('satellite');
@@ -156,6 +186,16 @@ export default function FlightSim3DView({
     selectedDetails?.metadata?.type_code || activeAc?.type_code,
     selectedDetails?.metadata?.model || activeAc?.model
   );
+  const manufacturerLabel = resolveAircraftManufacturer(
+    selectedDetails?.metadata?.manufacturer,
+    selectedDetails?.metadata?.type_code || activeAc?.type_code
+  );
+  const rawModelLabel = selectedDetails?.metadata?.model?.trim() || activeAc?.model?.trim() || '';
+  const modelLabel =
+    manufacturerLabel && rawModelLabel.toUpperCase().startsWith(manufacturerLabel.toUpperCase())
+      ? rawModelLabel.slice(manufacturerLabel.length).trim()
+      : rawModelLabel;
+  const aircraftDescription = [manufacturerLabel, modelLabel].filter(Boolean).join(' ') || airframeInfo.label;
   const liveryInfo = resolveAirlineLivery(
     activeAc?.callsign,
     selectedDetails?.metadata?.operator || activeAc?.operator,
@@ -342,7 +382,9 @@ export default function FlightSim3DView({
       pitch: isCompactMobile ? 60 : 64,
       bearing: initPose.track,
       maxPitch: isCompactMobile ? 74 : 84,
-      pixelRatio: Math.min(window.devicePixelRatio || 1, isCompactMobile ? 1.25 : 1.75),
+      pixelRatio: Math.min(window.devicePixelRatio || 1, isCompactMobile ? 1.1 : 1.5),
+      maxTileCacheZoomLevels: 3,
+      fadeDuration: 0,
       dragRotate: true,
       pitchWithRotate: true,
       touchPitch: true,
@@ -362,6 +404,7 @@ export default function FlightSim3DView({
       if (userGestureTimerRef.current) window.clearTimeout(userGestureTimerRef.current);
       userGestureTimerRef.current = window.setTimeout(() => {
         isUserGestureRef.current = false;
+        if (document.visibilityState === 'visible') map.triggerRepaint();
       }, graceMs);
     };
 
@@ -438,10 +481,10 @@ export default function FlightSim3DView({
     });
     map.on('touchstart', () => markUserGesture(420));
 
-    let threeCamera: THREE.Camera;
-    let threeScene: THREE.Scene;
-    let threeRenderer: THREE.WebGLRenderer;
-    let modelHolder: THREE.Group;
+    let threeCamera: THREE.Camera | null = null;
+    let threeScene: THREE.Scene | null = null;
+    let threeRenderer: THREE.WebGLRenderer | null = null;
+    let modelHolder: THREE.Group | null = null;
     let currentBuilt: BuiltAircraftMesh | null = null;
     let currentSpecKey = '';
     const nearbyMeshes = new Map<string, { holder: THREE.Group; built: BuiltAircraftMesh; specKey: string }>();
@@ -451,6 +494,40 @@ export default function FlightSim3DView({
     const wakeHistory: Array<{ lat: number; lon: number; visualAltM: number }> = [];
     let lastWakeSampleMs = 0;
     let lastWakeHex = '';
+    let lastThreeFrameMs = 0;
+    let initialMapLoaded = false;
+    let primaryMeshReady = false;
+    let aircraftBuildTimer = 0;
+    let terrainEnableTimer = 0;
+    const terrainCache = new Map<string, { elev: number; ts: number }>();
+    const renderIntervalMs = isCompactMobile ? 66 : 50;
+
+    const enableTerrain = () => {
+      if (!map.getSource('terrain-dem')) {
+        map.addSource('terrain-dem', {
+          type: 'raster-dem',
+          tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+          tileSize: 256,
+          maxzoom: 14,
+          encoding: 'terrarium'
+        });
+      }
+      try {
+        map.setTerrain({ source: 'terrain-dem', exaggeration: 1.35 });
+        (map as any).setCenterClampedToGround?.(false);
+        terrainCache.clear();
+      } catch {}
+    };
+
+    map.once('load', () => {
+      initialMapLoaded = true;
+      if (styleReadyRef.current) {
+        terrainEnableTimer = window.setTimeout(() => {
+          terrainEnableTimer = 0;
+          enableTerrain();
+        }, 1200);
+      }
+    });
 
     const syncBuiltMesh = () => {
       if (!modelHolder) return;
@@ -485,7 +562,12 @@ export default function FlightSim3DView({
 
         modelHolder = new THREE.Group();
         threeScene.add(modelHolder);
-        syncBuiltMesh();
+        aircraftBuildTimer = window.setTimeout(() => {
+          aircraftBuildTimer = 0;
+          primaryMeshReady = true;
+          if (cameraModeRef.current !== 'cockpit') syncBuiltMesh();
+          map.triggerRepaint();
+        }, 350);
 
         const lineGeo = new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(0, 0, 0),
@@ -520,18 +602,27 @@ export default function FlightSim3DView({
         threeRenderer.autoClear = false;
       },
       render(_gl, options) {
-        if (!threeRenderer || !threeScene || !threeCamera || !modelHolder) return;
+        if (!threeRenderer || !threeScene || !threeCamera || !modelHolder || !primaryMeshReady) return;
+        if (cameraModeRef.current === 'cockpit') return;
         syncBuiltMesh();
+        if (!currentBuilt) return;
 
-        const isCockpit = cameraModeRef.current === 'cockpit';
-        modelHolder.visible = !isCockpit;
-        dropLine.visible = !isCockpit;
-        groundRing.visible = !isCockpit;
-        if (contrailLine) contrailLine.visible = !isCockpit;
+        const isCameraGestureActive = isUserGestureRef.current || isRightDraggingRef.current;
+        modelHolder.visible = true;
+        dropLine.visible = true;
+        groundRing.visible = true;
+        if (contrailLine) contrailLine.visible = true;
+        nearbyMeshes.forEach((slot) => {
+          slot.holder.visible = !isCameraGestureActive;
+        });
 
         const nowMs = Date.now();
+        const deltaSeconds = lastThreeFrameMs
+          ? Math.min(0.1, Math.max(0, (nowMs - lastThreeFrameMs) / 1000))
+          : 1 / 30;
+        lastThreeFrameMs = nowMs;
         if (currentBuilt) {
-          animateAircraftParts(currentBuilt, activeSpecRef.current.family, nowMs);
+          animateAircraftParts(currentBuilt, activeSpecRef.current.family, nowMs, deltaSeconds);
         }
 
         const pose = getInterpolatedPose();
@@ -569,7 +660,7 @@ export default function FlightSim3DView({
 
         const pitchAngle = Math.max(-0.26, Math.min(0.26, (pose.vertRate / 3500) * 0.22));
         simStateRef.current.smoothedBankRad +=
-          (simStateRef.current.bankTargetRad - simStateRef.current.smoothedBankRad) * 0.08;
+          (simStateRef.current.bankTargetRad - simStateRef.current.smoothedBankRad) * (1 - Math.exp(-5 * deltaSeconds));
         modelHolder.position.set(0, 0, 0);
         modelHolder.scale.set(visualMetersPerUnit, visualMetersPerUnit, visualMetersPerUnit);
         modelHolder.rotation.set(pitchAngle, simStateRef.current.smoothedBankRad, (-pose.track * Math.PI) / 180, 'ZYX');
@@ -618,9 +709,13 @@ export default function FlightSim3DView({
         TMP_LOCAL_MAT.makeTranslation(origin.x, origin.y, origin.z).scale(TMP_SCALE_VEC);
         threeCamera.projectionMatrix.copy(TMP_PROJ_MAT).multiply(TMP_LOCAL_MAT);
 
-        // Sincroniza e anima até 14 aeronaves próximas (< 90 km) em tempo real a 60 FPS
-        const activeNearby = nearbyTrafficRef.current;
-        const keepHexes = new Set(activeNearby.map((n) => n.hex));
+        // Distribui a construção de malhas pesadas por vários frames para evitar pausas.
+        const activeNearby = isCameraGestureActive
+          ? []
+          : nearbyTrafficRef.current.slice(0, isCompactMobile ? 3 : 6);
+        const keepHexes = new Set(
+          isCameraGestureActive ? nearbyMeshes.keys() : activeNearby.map((n) => n.hex)
+        );
         for (const [hex, slot] of nearbyMeshes.entries()) {
           if (!keepHexes.has(hex)) {
             threeScene.remove(slot.holder);
@@ -632,6 +727,8 @@ export default function FlightSim3DView({
         const heightScale = 1;
         const canvasW = canvas.clientWidth || containerRef.current?.clientWidth || 1280;
         const canvasH = canvas.clientHeight || containerRef.current?.clientHeight || 720;
+        let modelsBuiltThisFrame = 0;
+        const maxModelsPerFrame = 1;
 
         for (const n of activeNearby) {
           const specKey = `${n.family}:${n.livery.id}:${n.livery.wordmark}`;
@@ -640,16 +737,19 @@ export default function FlightSim3DView({
             if (slot) {
               threeScene.remove(slot.holder);
               slot.built.dispose();
+              nearbyMeshes.delete(n.hex);
             }
+            if (modelsBuiltThisFrame >= maxModelsPerFrame) continue;
             const holder = new THREE.Group();
             const built = buildDetailedAircraftMesh(n.family, n.livery, 'low');
             holder.add(built.group);
             threeScene.add(holder);
             slot = { holder, built, specKey };
             nearbyMeshes.set(n.hex, slot);
+            modelsBuiltThisFrame++;
           }
 
-          animateAircraftParts(slot.built, n.family, nowMs);
+          animateAircraftParts(slot.built, n.family, nowMs, deltaSeconds);
 
           const nDtSec = Math.min(7, Math.max(0, (nowMs - n.updatedAt) / 1000));
           let nLat = n.lat;
@@ -663,7 +763,7 @@ export default function FlightSim3DView({
           const nRealAltM = Math.max(40, n.altM + (n.vertRate * 0.3048 * nDtSec) / 60);
           let nTerrainM = 0;
           const cachedTerr = terrainCache.get(n.hex);
-          if (cachedTerr && nowMs - cachedTerr.ts < 450) {
+          if (cachedTerr && nowMs - cachedTerr.ts < 5000) {
             nTerrainM = cachedTerr.elev;
           } else {
             try {
@@ -711,33 +811,48 @@ export default function FlightSim3DView({
 
         threeRenderer.resetState();
         threeRenderer.render(threeScene, threeCamera);
-        if (!isCompactMobile) {
-          map.triggerRepaint();
-        } else if (!repaintTimer) {
+        if (!isCameraGestureActive && !repaintTimer) {
           repaintTimer = window.setTimeout(() => {
             repaintTimer = 0;
-            mapRef.current?.triggerRepaint();
-          }, 30);
+            if (
+              document.visibilityState === 'visible' &&
+              !isUserGestureRef.current &&
+              !isRightDraggingRef.current
+            ) {
+              map.triggerRepaint();
+            }
+          }, renderIntervalMs);
         }
+      },
+      onRemove() {
+        if (repaintTimer) window.clearTimeout(repaintTimer);
+        if (aircraftBuildTimer) window.clearTimeout(aircraftBuildTimer);
+        repaintTimer = 0;
+        aircraftBuildTimer = 0;
+        primaryMeshReady = false;
+        currentBuilt?.dispose();
+        currentBuilt = null;
+        for (const slot of nearbyMeshes.values()) slot.built.dispose();
+        nearbyMeshes.clear();
+        threeRenderer?.dispose();
+        threeRenderer = null;
+        threeScene = null;
+        threeCamera = null;
+        modelHolder = null;
+        lastThreeFrameMs = 0;
       }
     };
 
     const install3DLayers = () => {
       styleReadyRef.current = true;
 
-      if (!map.getSource('terrain-dem')) {
-        map.addSource('terrain-dem', {
-          type: 'raster-dem',
-          tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
-          tileSize: 256,
-          maxzoom: 14,
-          encoding: 'terrarium'
-        });
+      if (initialMapLoaded) {
+        if (terrainEnableTimer) {
+          window.clearTimeout(terrainEnableTimer);
+          terrainEnableTimer = 0;
+        }
+        enableTerrain();
       }
-      try {
-        map.setTerrain({ source: 'terrain-dem', exaggeration: 1.35 });
-        (map as any).setCenterClampedToGround?.(false);
-      } catch {}
 
       try {
         (map as any).setSky?.(
@@ -863,8 +978,7 @@ export default function FlightSim3DView({
     let smoothElevM: number | null = null;
     let repaintTimer = 0;
     let lastLabelUpdateMs = 0;
-    const terrainCache = new Map<string, { elev: number; ts: number }>();
-    const camIntervalMs = isCompactMobile ? 65 : 42;
+    const camIntervalMs = renderIntervalMs;
     const tickCamera = (now: number) => {
       rafId = requestAnimationFrame(tickCamera);
       const mode = cameraModeRef.current;
@@ -924,21 +1038,22 @@ export default function FlightSim3DView({
       } catch {}
     };
     rafId = requestAnimationFrame(tickCamera);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') map.triggerRepaint();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       cancelAnimationFrame(rafId);
       if (repaintTimer) window.clearTimeout(repaintTimer);
+      if (terrainEnableTimer) window.clearTimeout(terrainEnableTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('mousedown', onCanvasMouseDown);
       canvas.removeEventListener('wheel', onCanvasWheel);
       window.removeEventListener('mouseup', onWindowMouseUp);
       if (userGestureTimerRef.current) window.clearTimeout(userGestureTimerRef.current);
       styleReadyRef.current = false;
-      if (currentBuilt) currentBuilt.dispose();
-      for (const slot of nearbyMeshes.values()) {
-        slot.built.dispose();
-      }
-      nearbyMeshes.clear();
       try {
         map.remove();
       } catch {}
@@ -947,10 +1062,8 @@ export default function FlightSim3DView({
   }, []);
 
   useEffect(() => {
-    if (!styleInitializedRef.current) {
-      styleInitializedRef.current = true;
-      return;
-    }
+    if (mapStyleRef.current === mapStyle) return;
+    mapStyleRef.current = mapStyle;
     const map = mapRef.current;
     if (!map) return;
     styleReadyRef.current = false;
@@ -1145,7 +1258,7 @@ export default function FlightSim3DView({
                     ? 'Órbita 360° contínua · Botão Direito ajusta ângulo'
                     : m.id === 'free'
                     ? 'Câmara livre pelo mapa 3D · Arraste para explorar'
-                    : 'Vista da cabine com instrumentos PFD'
+                    : 'Cockpit por família · PFD, ND, ECAM/EICAS e pedestal'
                 }
                 onClick={() => {
                   freePanModeRef.current = m.id === 'free';
@@ -1415,7 +1528,8 @@ export default function FlightSim3DView({
                 {activeAc.type_code ? ` · ${activeAc.type_code}` : ''}
               </div>
               <div style={{ fontSize: '0.68rem', color: theme.accent, fontWeight: 600 }}>
-                {liveryInfo.label} · {origCode && destCode ? `${origCode} → ${destCode}` : airframeInfo.label}
+                {aircraftDescription} · {liveryInfo.label}
+                {origCode && destCode ? ` · ${origCode} → ${destCode}` : ''}
               </div>
             </div>
 

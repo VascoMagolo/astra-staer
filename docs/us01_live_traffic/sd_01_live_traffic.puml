@@ -1,45 +1,27 @@
 @startuml sd_01_live_traffic
 !theme plain
-skinparam backgroundColor #FFFFFF
-skinparam defaultFontName "Segoe UI", Arial, sans-serif
-skinparam defaultFontSize 12
-skinparam roundCorner 8
-skinparam sequenceArrowThickness 1.2
-skinparam sequenceLifeLineBorderColor #2C3E50
-skinparam sequenceLifeLineBackgroundColor #EBF5FB
+actor Observador
+participant "React App" as App
+participant "StaerApiClient" as Client
+participant "Worker ou FastAPI" as API
+participant "Fontes de tráfego" as Sources
 
-actor "Cliente (Web Three.js / App)" as Client
-participant "FastAPI Router\n(/api/live-traffic)" as Router
-participant "TelemetryCache\n(In-Memory TTL 2s)" as Cache
-participant "Dump1090Client\n(Async HTTP)" as Ingestor
-participant "Estação DEE\n(dump1090 aircraft.json)" as DumpSource
-
-autonumber
-
-Client -> Router : GET /api/live-traffic?min_alt=1000&airline=TAP
-activate Router
-
-Router -> Cache : get_active_aircraft()
-activate Cache
-
-alt [Cache HIT (dados com idade < 2 segundos)]
-    Cache --> Router : listaAeronavesCache
-else [Cache MISS (dados expirados)]
-    Cache -> Ingestor : fetch_latest()
-    activate Ingestor
-    Ingestor -> DumpSource : GET /data/aircraft.json (timeout 2s)
-    activate DumpSource
-    DumpSource --> Ingestor : 200 OK (raw json payload)
-    deactivate DumpSource
-    Ingestor -> Ingestor : normalizar_telemetria()
-    Ingestor --> Cache : atualizar_cache(dadosNormalizados)
-    deactivate Ingestor
-    Cache --> Router : listaAeronavesAtualizada
+Observador -> App : abrir Radar
+loop ciclo de polling ativo
+  App -> Client : getLiveTraffic(filtros)
+  Client -> API : GET /api/live-traffic
+  API -> Sources : obter tráfego/cache conforme âmbito
+  Sources --> API : aeronaves por fonte
+  API --> Client : lista + totais + âmbito
+  Client --> App : LiveTrafficResponse
+  App -> App : filtrar, limitar, atualizar marcadores
+  App -> App : interpolar posição entre atualizações
 end
-deactivate Cache
-
-Router -> Router : aplicar_filtros_servidor(altitude, companhia, bbox)
-Router --> Client : 200 OK { now, aircraft: [...], receiver_coord: {...} }
-deactivate Router
-
+opt selecionar aeronave
+  Observador -> App : selecionar hex
+  App -> Client : getAircraftDetails(hex, callsign)
+  Client -> API : GET /api/aircraft/:hex
+  API --> Client : telemetria enriquecida disponível
+  Client --> App : detalhe, rota, foto e trilho opcionais
+end
 @enduml

@@ -1,15 +1,11 @@
-# US10 — Executar Demonstração Offline (UC10)
+# US10 — Replay e dados locais
 
-## 1. Descrição
-Como **Apresentador**, pretendo executar toda a demonstração do sistema (mapa, filtros, pesquisa, 3D e telemetria) de forma 100% autónoma a partir de um ficheiro de gravação local (`traffic_snapshot.json`), sem necessidade de rede Wi-Fi ou ligação à Internet na defesa presencial.
+O Replay permite carregar snapshots disponíveis no servidor ou importar JSON local e percorrer os frames no mapa. A barra de reprodução disponibiliza play/pausa, escolha do frame e velocidades 1×, 5× e 10×.
 
----
+Um JSON local permite reproduzir telemetria sem consultar o endpoint de tráfego ao vivo. Isto não garante uma demonstração integralmente sem Internet: tiles/cartografia, fotografias e outras camadas externas podem continuar a ser carregados da rede. Não existe dependência documentada de MBTiles no produto atual.
 
-## 2. Diagramas
-- **SSD-04 (Sequência de Sistema):** [ssd_04_offline_demo.puml](file:///C:/Users/vasco/Documents/astra/docs/us10_offline_demo/ssd_04_offline_demo.puml) | [ssd_04_offline_demo.svg](file:///C:/Users/vasco/Documents/astra/docs/us10_offline_demo/ssd_04_offline_demo.svg)
+Para uma demonstração previsível, prepara antecipadamente um JSON de snapshots válido e testa-o no dispositivo alvo. Desativa camadas meteorológicas e evita funções que exijam APIs externas se a ligação estiver indisponível.
 
----
+## Diagrama
 
-## 3. Critérios de Aceitação
-- O servidor local FastAPI arranca e reproduz o ficheiro com rigor de carimbos temporais.
-- A aplicação web e a app funcionam sem qualquer erro de ligação à Internet.
+- [SSD de Replay](ssd_04_offline_demo.puml)

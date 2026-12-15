@@ -1,136 +1,477 @@
 \documentclass[11pt,a4paper]{article}
 
-\usepackage[a4paper,margin=2.0cm]{geometry}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[portuguese]{babel}
+\usepackage{microtype}
 \usepackage{graphicx}
+\usepackage{amsmath}
 \usepackage{booktabs}
 \usepackage{float}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{pdflscape}
 \usepackage{xcolor}
+\usepackage{listings}
+\usepackage{fancyhdr}
 \usepackage{hyperref}
 \usepackage{parskip}
 
+% Procura imagens tanto em images/ (ex.: Overleaf) como em docs/screenshots/ (repositório)
+\graphicspath{{images/}{docs/screenshots/}}
+
 \definecolor{staerBlue}{HTML}{1A73E8}
 \definecolor{staerDark}{HTML}{0F172A}
-\definecolor{staerMuted}{HTML}{475569}
+\definecolor{staerLight}{HTML}{F1F5F9}
+\definecolor{staerBorder}{HTML}{CBD5E1}
 
 \hypersetup{
   colorlinks=true,
   linkcolor=staerBlue,
   urlcolor=staerBlue,
-  pdftitle={Relatório Técnico e Visual — STAER Flight Radar},
-  pdfauthor={STAER Telemetry Suite}
+  citecolor=staerBlue,
+  pdftitle={Relatório Técnico — STAER Radar},
+  pdfauthor={Vasco Magolo — ISEP}
 }
 
-\title{\textbf{\color{staerDark}Relatório de Auditoria Técnica e Visual}\\
-\large STAER Flight Radar — Telemetria Modo S 1090 MHz, Radar Global \& Simulação 3D}
-\author{Ambiente em Produção: \url{https://astra-staer.vascomagolo.workers.dev/}}
-\date{Commit \texttt{fa0e7f7} · Verificado em Chrome (Desktop e Mobile)}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{staerLight},
+  frame=single,
+  rulecolor=\color{staerBorder},
+  breaklines=true,
+  columns=flexible,
+  keepspaces=true,
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  aboveskip=6pt,
+  belowskip=6pt
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{gray}STAER Radar — Relatório Técnico e Funcional}
+\fancyhead[R]{\footnotesize\color{gray}DEE / ISEP}
+\fancyfoot[C]{\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\renewcommand{\arraystretch}{1.22}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\newcommand{\umlfigure}[4]{%
+  \begin{landscape}
+  \begin{figure}[p]
+  \centering
+  \includegraphics[width=0.97\linewidth,height=0.80\textheight,keepaspectratio]{#1}
+  \caption{#2}\label{#4}
+  \vspace{2mm}
+  {\footnotesize Fonte editável PlantUML: \path{#3}\par}
+  \end{figure}
+  \end{landscape}
+  \clearpage
+}
+
+\title{%
+  \vspace{-1cm}
+  {\small\textsc{Instituto Superior de Engenharia do Porto (ISEP) — DEE}}\\
+  {\small\textsc{Unidade Curricular de STAER}}\\[0.8em]
+  \textbf{\LARGE\color{staerDark}STAER Radar}\\[0.4em]
+  \large Relatório Técnico e Funcional\\
+  \normalsize Telemetria ADS-B/Modo S, Visualização 2D/3D, Análise RF e Aplicação Móvel
+}
+\author{%
+  Vasco Magolo \quad (\textit{1231562 / 3DA})\\
+  \small\url{https://astra-staer.vascomagolo.workers.dev/}
+}
+\date{Dezembro de 2026}
 
 \begin{document}
-
 \maketitle
+\thispagestyle{empty}
 
 \begin{abstract}
-Este relatório documenta o estado funcional, desempenho de rede, arquitetura de interface e verificação visual em produção da plataforma \textbf{STAER Flight Radar} (\url{https://astra-staer.vascomagolo.workers.dev/}). A auditoria cobriu todas as vistas em desktop (\texttt{1440×900}) e mobile (\texttt{390×844}) após recarregamento completo sem cache, validando telemetria ADS-B em tempo real, camadas meteorológicas, análise de cobertura rádio (1090 MHz), replay histórico e simulação 3D interativa.
+O \textbf{STAER Radar} é um sistema multiplataforma (web e Android) desenvolvido no âmbito da unidade curricular de STAER para recolher, enriquecer, armazenar e visualizar telemetria aérea ADS-B/Modo S proveniente de radares secundários de vigilância (SSR), em particular da estação recetora do DEE/ISEP. O sistema concretiza as três fases do projeto: (1) recolha e persistência local em Python (FastAPI e SQLite) complementada por uma arquitetura cloud em Cloudflare Workers e Supabase PostgreSQL; (2) visualização interativa em mapa 2D, radar local 3D, simulação 3D, meteorologia, reprodução de snapshots e análise de cobertura RF por setores azimutais, incluindo discussão da atenuação induzida por obstáculos construtivos a 1090~MHz; e (3) empacotamento numa aplicação móvel Android via Capacitor. Este relatório documenta o enquadramento, os requisitos, a arquitetura, os fluxos de dados, as decisões de implementação, a validação realizada, as limitações conhecidas e as conclusões do trabalho.
 \end{abstract}
 
-\section{Resumo de Métricas e Estado do Sistema}
+\clearpage
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+
+\section{Introdução e Enquadramento}
+
+Os radares secundários de vigilância (SSR) em Modo S e a extensão ADS-B (\textit{Automatic Dependent Surveillance--Broadcast}) permitem receber, na frequência de 1090~MHz, tramas de telemetria emitidas periodicamente por aeronaves, contendo identificadores ICAO, posição geográfica, altitude barométrica/geométrica, velocidade de solo, rumo e código \textit{squawk}. O tratamento destes dados possibilita observar o estado do espaço aéreo em tempo real e caracterizar empiricamente a cobertura rádio de uma estação recetora.
+
+O projeto \textbf{STAER Radar} responde às três fases definidas para a unidade curricular de STAER:
+\begin{enumerate}
+  \item \textbf{Fase 1 — Recolha, persistência e enriquecimento Modo S:} recolha de dados JSON fornecidos pelo software \texttt{dump1090} da estação DEE/ISEP, armazenamento em base de dados local SQLite através de um servidor Python (FastAPI) — complementado por um percurso cloud (Cloudflare Worker + Supabase) — e enriquecimento com metadados externos de voo, matrícula, operador e meteorologia.
+  \item \textbf{Fase 2 — Visualização e análise de cobertura RF:} disponibilização de um servidor web com mapa interativo (Leaflet/OpenStreetMap), filtros dinâmicos, radar local 3D, simulação 3D, reprodução de histórico e análise polar RF, evidenciando o efeito de pormenores construtivos e obstáculos na atenuação dos sinais radioelétricos.
+  \item \textbf{Fase 3 — Aplicação móvel:} empacotamento da mesma aplicação web (SPA React/TypeScript) num ficheiro APK Android através de Capacitor, sem necessidade de manter uma base de código nativa paralela.
+\end{enumerate}
+
+O objetivo do sistema é académico, demonstrativo e exploratório: facilitar a observação de telemetria disponível e o estudo de cobertura RF local, não substituindo equipamento aeronáutico certificado nem ferramentas de navegação operacional.
+
+\section{Âmbito e Perfis de Utilização}
+
+O sistema foi desenhado em torno de quatro perfis principais, refletidos no diagrama de casos de uso (Figura~\ref{fig:uml-use-cases}):
+\begin{itemize}
+  \item \textbf{Observador:} acompanha o tráfego aéreo em tempo real, seleciona aeronaves, pesquisa por identificadores e aplica filtros de altitude, operador ou âmbito geográfico.
+  \item \textbf{Analista RF:} inspeciona exclusivamente as amostras recebidas pela estação DEE/ISEP, consulta gráficos polares de alcance e RSSI por setor azimutal e exporta dados em formato CSV.
+  \item \textbf{Apresentador:} demonstra as vistas 2D/3D (incluindo câmara de perseguição e cockpit ilustrativo) e reproduz snapshots históricos da API ou de ficheiros JSON locais.
+  \item \textbf{Serviços automáticos:} o agendador Cron do Cloudflare Worker recolhe periodicamente o estado da estação e persiste snapshots no Supabase quando as credenciais estão configuradas.
+\end{itemize}
+
+\section{Requisitos Funcionais Observáveis}
+
+A Tabela~\ref{tab:requisitos} sintetiza os requisitos funcionais implementados e o respetivo alinhamento com as fases do projeto.
+
+\begin{longtable}{@{}L{1.4cm}L{4.2cm}L{8.4cm}@{}}
+\caption{Requisitos funcionais observáveis do sistema STAER Radar.}\label{tab:requisitos}\\
+\toprule
+\textbf{ID} & \textbf{Requisito} & \textbf{Comportamento implementado} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{ID} & \textbf{Requisito} & \textbf{Comportamento implementado} \\
+\midrule
+\endhead
+\midrule
+\multicolumn{3}{r}{\footnotesize\textit{Continua na página seguinte}} \\
+\endfoot
+\bottomrule
+\endlastfoot
+RF-01 & Consultar tráfego & Apresentar aeronaves nos âmbitos global, regional e estação DEE/ISEP, de acordo com os feeds ativos. \\
+RF-02 & Explorar posições & Visualizar tráfego em mapa 2D (Leaflet), radar local 3D (Three.js), simulação 3D (MapLibre GL + Three.js) e tabela de voos. \\
+RF-03 & Filtrar e pesquisar & Restringir resultados por texto (callsign, hex, matrícula, operador, squawk), altitude, RSSI e âmbito. \\
+RF-04 & Enriquecer detalhes & Apresentar metadados adicionais (modelo, matrícula, operador, rota, rasto e fotografia) quando fornecidos por fontes externas. \\
+RF-05 & Consultar meteorologia & Sobrepor camadas meteorológicas (vento, temperatura, humidade, precipitação) e consultar METAR de aeroportos associados. \\
+RF-06 & Analisar receção RF & Agregar amostras DEE em 24 setores de $15^\circ$, calcular alcance máximo, RSSI e $P_{\mathrm{norm}}$, e exportar CSV. \\
+RF-07 & Reproduzir histórico & Carregar snapshots da API ou de ficheiro JSON local com controlo de pausa, seleção de frame e velocidade (1x, 5x, 10x). \\
+RF-08 & Executar em Android & Distribuir a SPA num APK Android empacotado com Capacitor (\texttt{pt.isep.staer.radar}), ligado aos serviços remotos. \\
+\end{longtable}
+
+\section{Funcionalidades Principais}
+
+\subsection{Radar 2D, Filtros e Meteorologia}
+
+O mapa bidimensional (Leaflet, Figura~\ref{fig:ss-radar2d}) representa cada aeronave com ícones orientados pelo rumo e coloridos por faixa de altitude. Inclui seleção com painel lateral de detalhe, seguimento contínuo, régua geodésica, círculos de alcance da estação DEE/ISEP, localização GPS opcional do utilizador e camadas meteorológicas (Figura~\ref{fig:ss-weather}). Para manter a fluidez em vistas abrangentes, o mapa restringe os marcadores renderizados ao \textit{viewport} ativo e aplica limites de densidade.
+
+A pesquisa abrange callsign, código hexadecimal ICAO, matrícula, modelo, operador e squawk. Os alertas visuais destacam automaticamente os códigos de emergência 7500 (interferência ilícita), 7600 (falha de comunicações) e 7700 (emergência geral), existindo alertas sonoros opcionais configuráveis pelo utilizador. A vista de tabela (Figura~\ref{fig:ss-list}) permite ordenação e consulta rápida dos voos ativos.
+
+\subsection{Radar Local 3D e Simulação 3D}
+
+O radar local 3D (Figura~\ref{fig:ss-radar3d}) projeta as posições geográficas num referencial local Este-Norte-Cima (ENU) centrado na antena do ISEP, facilitando a comparação espacial relativa de alvos próximos. A simulação 3D (Figura~\ref{fig:ss-sim3d}) combina cartografia vetorial/terreno em MapLibre GL com modelos de aeronaves em Three.js, disponibilizando quatro modos de câmara: \textit{Perseguição}, \textit{Cockpit}, \textit{Órbita} e \textit{Livre}. A vista \textit{Cockpit} (Figura~\ref{fig:ss-cockpit}) é uma sobreposição ilustrativa cuja proveniência de dados é detalhada na Secção~\ref{sec:cockpit}.
+
+\subsection{Análise RF e Reprodução de Snapshots}
+
+A vista de análise RF (Figura~\ref{fig:ss-rf}) filtra exclusivamente as aeronaves marcadas com origem \texttt{rx\_dee}, organiza-as em 24 setores azimutais de $15^\circ$ e apresenta envolventes de alcance máximo, RSSI e potência normalizada, mantendo um histórico local de 24 horas e suportando exportação para CSV. A vista de Replay (Figura~\ref{fig:ss-replay}) permite percorrer snapshots obtidos da API ou carregados de um ficheiro JSON local; importa notar que o carregamento local fornece apenas os dados de telemetria, mantendo-se a dependência de rede para os \textit{tiles} cartográficos.
+
+\section{Arquitetura e Implantação}
+
+\subsection{Componentes do Sistema}
+
+A Tabela~\ref{tab:arquitetura} resume a pilha tecnológica adotada. A Figura~\ref{fig:uml-architecture} ilustra as dependências entre camadas e a Figura~\ref{fig:uml-deployment} distingue os ambientes de execução (browser, APK Android, cloud e execução local).
 
 \begin{table}[H]
 \centering
-\begin{tabular}{@{}ll@{}}
+\caption{Camadas, tecnologias e responsabilidades do STAER Radar.}\label{tab:arquitetura}
+\begin{tabular}{@{}L{3.2cm}L{4.0cm}L{6.8cm}@{}}
 \toprule
-\textbf{Indicador} & \textbf{Resultado Verificado} \\
+\textbf{Camada} & \textbf{Tecnologia} & \textbf{Responsabilidade} \\
 \midrule
-Erros / Avisos de Consola & \textbf{0 erros, 0 avisos} (\texttt{<no console messages found>}) \\
-Pedidos HTTP (\texttt{127} inspecionados) & Todos os bundles, APIs, fotos e tiles em \texttt{200 OK} \\
-Tráfego Global em Tempo Real & \texttt{871 voos} ativos (\texttt{145} no ecrã desktop / \texttt{18} em mobile) \\
-Lista de Voos (\texttt{Lista de Voos}) & \texttt{250} linhas; recordes \texttt{45 925 ft}, \texttt{623 kt} e \texttt{204.3 km} DEE \\
-Análise RF (\texttt{DEE / ISEP 1090 MHz}) & \texttt{5} aeronaves DEE, alcance máx. \texttt{307.6 km}, \texttt{997} amostras (24h) \\
-Responsividade Mobile (\texttt{390×844}) & \texttt{scrollWidth === 390} sem cortes nem overflow horizontal \\
+Cliente Web & React, TypeScript, Vite & Interface, gestão de estado, pesquisa, filtros e vistas. \\
+Radar 2D & Leaflet & Cartografia, marcadores, rastos, rotas e ferramentas geodésicas. \\
+Vistas 3D & MapLibre GL e Three.js & Cena geográfica 3D, radar local ENU e modelos de aeronaves. \\
+Cliente Android & Capacitor & Empacotamento da SPA numa WebView Android (\texttt{pt.isep.staer.radar}). \\
+Execução local (Fase 1) & Python, FastAPI e SQLite & Proxy do \texttt{dump1090}, enriquecimento, API REST e BD local. \\
+API cloud & Cloudflare Worker & API REST em produção, serviço dos assets da SPA, cache de borda e Cron. \\
+Persistência cloud & Supabase PostgreSQL & Armazenamento remoto de snapshots para histórico/Replay. \\
 \bottomrule
 \end{tabular}
-\caption{Indicadores globais recolhidos durante a auditoria em produção.}
 \end{table}
 
-\section{Arquitetura e Funcionalidades Implementadas}
+\subsection{Backend Local em Python (Fase 1) e Alternativa Cloud}
 
+Para cumprir diretamente o requisito da Fase~1 do enunciado, o ficheiro \path{server.py} implementa um servidor Python em FastAPI acoplado a uma base de dados local SQLite (esquema definido em \path{data/schema.sql}). Este serviço consulta periodicamente o feed \texttt{dump1090} da estação DEE/ISEP (\texttt{aircraft.json}), agrega fontes complementares (como \texttt{adsb.fi} e OpenSky) para enriquecer os metadados em falta no Modo~S puro, e persiste os registos localmente, servindo a interface web e a API REST na mesma máquina ou via Docker (\path{docker-compose.yml}).
+
+Para demonstração pública contínua e consumo pela aplicação Android sem necessidade de manter um computador local ligado, foi criada uma réplica da API em Cloudflare Workers (\path{worker/src/index.ts}) com persistência em Supabase PostgreSQL (agendada por Cron a cada minuto em \path{worker/wrangler.toml}). Os dois backends são percursos alternativos com contrato HTTP compatível, não partilhando a mesma instância de base de dados.
+
+\subsection{Fluxo de Dados e Endpoints}
+
+O ciclo operacional principal (Figuras~\ref{fig:uml-live-traffic} e \ref{fig:uml-snapshot-recording}) decorre em cinco passos:
+\begin{enumerate}
+  \item O cliente envia \texttt{GET /api/live-traffic} com o âmbito (\texttt{dee}, \texttt{regional}, \texttt{global}) e os filtros ativos.
+  \item O backend (Cloudflare Worker ou FastAPI) consulta em paralelo as fontes aplicáveis e utiliza cache para reduzir latência e falhas transitórias.
+  \item A resposta devolve as aeronaves normalizadas, totais e proveniência; o cliente aplica filtros locais e atualiza as vistas ativas.
+  \item Ao selecionar uma aeronave, o cliente pede enriquecimento adicional via \texttt{GET /api/aircraft/:hex}.
+  \item Em produção, o Cron do Worker grava snapshots no Supabase a cada minuto, alimentando o endpoint \texttt{GET /api/snapshots}.
+\end{enumerate}
+
+Os endpoints REST expostos são:
 \begin{itemize}
-  \item \textbf{Frontend React + Vite otimizado}: separação de pacotes (\texttt{manualChunks}) para \texttt{maplibre}, \texttt{three}, \texttt{leaflet} e \texttt{react-vendor}, mantendo o chunk principal em \texttt{115.69 kB} (\texttt{32.55 kB} gzip) e \texttt{FlightSim3DView} em \texttt{53.75 kB} (\texttt{17.32 kB} gzip).
-  \item \textbf{Mapa Radar Global (13 hubs ADS-B) + Gaveta de Voo}: interpolação contínua de posição a cada segundo, busca em 13 polos globais sem HTTP 503, fotografia real, progresso e ETA da rota, METAR ao vivo, exportação \texttt{GeoJSON}/\texttt{KML}, régua geodésica e alertas sonoros opcionais.
-  \item \textbf{Camadas Meteorológicas (Open-Meteo)}: visualização de vento (partículas animadas), temperatura, humidade e chuva sobrepostas corretamente ao mapa radar.
-  \item \textbf{Simulação 3D em Tempo Real (MapLibre GL v6 + Three.js)}:
-    \begin{itemize}
-      \item Terreno DEM (AWS Terrarium) com compensação de elevação (\texttt{queryTerrainElevation}), edifícios 3D (OpenFreeMap Liberty) e 12 aeroportos/eixos de pista.
-      \item Modelos 3D esculpidos por família (narrowbody, widebody, B747 com corcova, quadrimotores, regionais T-tail, turboélices e helicópteros) com textura curva na fuselagem, portas, janelas, bordos em alumínio, lábios cromados nos motores, cúpula Satcom, turbinas/hélices animadas, beacons/strobes e inclinação lateral em curva (\emph{bank angle}).
-      \item Rotação livre \textbf{360° com Mouse 2} (botão direito), modo \textbf{Cockpit} com HUD aeronáutico (\texttt{HDG}, \texttt{SPD}, \texttt{ALT}, \texttt{VS}), \emph{contrail} 3D e tráfego próximo em tempo real num raio de \texttt{90 km} com etiquetas flutuantes clicáveis e alertas \textbf{TCAS} (\texttt{< 9.26 km} / \texttt{< 1 000 ft}).
-    \end{itemize}
-  \item \textbf{Análise RF 1090 MHz, Radar 3D e Replay/Offline}: diagrama polar 24h persistido em \texttt{localStorage}, gráfico RSSI vs.\ distância com tendência FSPL, deteção de sombra por setor azimutal, torre 3D ENU e reprodução de snapshots/importação JSON offline.
+  \item \texttt{GET /api/receiver}: coordenadas e metadados da estação DEE/ISEP ($41{,}1785^\circ\text{N}$, $8{,}6080^\circ\text{W}$, $150\text{ m}$).
+  \item \texttt{GET /api/health}: verificação de estado das fontes (implementado no Cloudflare Worker).
+  \item \texttt{GET /api/live-traffic}: posições, métricas RF e filtros de tráfego.
+  \item \texttt{GET /api/aircraft/:hex}: detalhes enriquecidos (rota, modelo, matrícula, fotografia).
+  \item \texttt{GET /api/weather-grid}, \texttt{GET /api/metar} e \texttt{GET /api/rain-radar}: dados meteorológicos.
+  \item \texttt{GET /api/snapshots}: histórico temporal para o módulo Replay.
 \end{itemize}
 
-\section{Registo Visual — Desktop (\texttt{1440×900})}
+\section{Modelo de Domínio e Desenho}
+
+O modelo conceptual (Figura~\ref{fig:uml-domain}) estrutura as entidades principais: aeronave, posição, snapshot, fonte de dados, voo enriquecido, filtros, meteorologia, alertas e análise de cobertura RF. Uma posição pode conter atributos nulos quando o feed original não os transmite, e apenas códigos hexadecimais ICAO válidos identificam univocamente uma fuselagem. O diagrama de classes de desenho (Figura~\ref{fig:uml-design-classes}) complementa esta visão no lado cliente, distinguindo o estado em memória, a persistência local em \texttt{localStorage} (histórico RF de 24~h) e os serviços de comunicação HTTP.
+
+\section{Processamento, Métricas RF e Atenuação por Obstáculos Construtivos}
+
+\subsection{Suavização Visual e Referencial Local}
+
+Entre ciclos de \textit{polling}, a interface aplica interpolação e \textit{dead reckoning} curto (limitado a 7~segundos no mapa 2D) para evitar saltos abruptos dos marcadores. Esta suavização é estritamente visual e não constitui previsão de trajetória. No radar local 3D, as coordenadas geográficas são convertidas para deslocamentos ENU relativos à antena da estação.
+
+\subsection{Formulação das Métricas RF}
+
+Na frequência ADS-B de $f = 1090\text{ MHz}$ ($\lambda = c/f \approx 27{,}5\text{ cm}$), a perda de propagação em espaço livre (\textit{Free-Space Path Loss}) a uma distância $d$ em quilómetros é dada por:
+\[
+\operatorname{FSPL}(\mathrm{dB}) = 20\log_{10}(d) + 20\log_{10}(f) + 32{,}44
+\]
+Para comparar a intensidade de sinal recebido a diferentes distâncias, a aplicação calcula uma potência normalizada indicativa:
+\[
+P_{\mathrm{norm}} = \mathrm{RSSI}_{\mathrm{dBFS}} + 20\log_{10}(d_{\mathrm{km}})
+\]
+Como o RSSI reportado pelo \texttt{dump1090} está expresso em dBFS (relativo ao fundo de escala do conversor A/D do recetor SDR) e não em dBm absolutos calibrados, as comparações só são válidas dentro do mesmo conjunto recetor/antena/ganho. O fluxo completo de seleção de amostras \texttt{rx\_dee}, agregação setorial e exportação CSV encontra-se na Figura~\ref{fig:uml-radio-analysis}.
+
+\subsection{Influência de Pormenores Construtivos e Obstáculos na Cobertura}
+\label{sec:atenuacao}
+
+A propagação a 1090~MHz ocorre predominantemente em linha de vista (\textit{Line of Sight}, LoS) com baixa difração em torno de obstáculos de dimensões superiores ao comprimento de onda ($\sim 27{,}5\text{ cm}$). Ao observar o diagrama polar de cobertura obtido pela estação DEE/ISEP (Figura~\ref{fig:ss-rf}), verificam-se assimetrias acentuadas no alcance máximo e na potência normalizada entre diferentes setores azimutais. Sem substituir uma campanha de medição calibrada, estes padrões são fisicamente consistentes com os seguintes pormenores construtivos e ambientais típicos de um campus urbano:
+
+\begin{itemize}
+  \item \textbf{Betão armado e alvenaria estrutural:} paredes exteriores, lajes e edifícios adjacentes do campus do ISEP com cota superior à da antena introduzem perdas elevadas por absorção e reflexão (frequentemente superiores a 15--25~dB em 1~GHz), reduzindo drasticamente o alcance nos azimutes bloqueados, sobretudo para aeronaves a baixo ângulo de elevação.
+  \item \textbf{Estruturas metálicas, coberturas e fachadas envidraçadas:} coberturas em chapa metálica, equipamentos AVAC em terraços, mastros vizinhos e vidros com películas metálicas de controlo térmico comportam-se como refletores ou blindagens parciais, provocando zonas de sombra e desvanecimento por multipercurso (\textit{multipath}).
+  \item \textbf{Obstrução da 1.ª zona de Fresnel e cota de instalação:} mesmo quando existe linha de vista ótica tangente a uma platibanda ou telhado próximo, a intrusão na 1.ª zona de Fresnel degrada o sinal recebido; antenas instaladas junto a fachadas ou abaixo da linha de cumeeira sofrem bloqueio severo no hemisfério traseiro.
+  \item \textbf{Orografia e corredores de aproximação:} além dos edifícios próximos, o relevo circundante do Grande Porto limita a receção a baixa altitude em determinados quadrantes, enquanto setores mais desimpedidos (por exemplo, sobre o corredor atlântico ou a aproximação ao Aeroporto Francisco Sá Carneiro) exibem maior densidade de amostras e alcances superiores.
+\end{itemize}
+
+Importa sublinhar que a análise polar baseada em tráfego de oportunidade (\textit{opportunistic traffic}) reflete simultaneamente a atenuação física do canal e a distribuição real das rotas aéreas: a ausência de amostras num setor pode resultar tanto de bloqueio construtivo como de menor tráfego nesse azimute.
+
+\section{Explicação do Código e Fluxos Principais}
+\label{sec:codigo}
+
+Esta secção liga o comportamento observável aos módulos do repositório que o implementam.
+
+\subsection{Cliente HTTP e Ciclo de Polling}
+
+O módulo \path{shared/api.ts} centraliza os pedidos HTTP e os tipos TypeScript. Em browser utiliza a origem atual; em Capacitor aponta para o Cloudflare Worker publicado; fora de browser recorre ao endereço local de desenvolvimento. O método \texttt{getLiveTraffic} serializa os filtros e suporta cancelamento via \texttt{AbortSignal}:
+
+\begin{lstlisting}
+const res = await fetch(
+  `${this.baseUrl}/api/live-traffic${queryString}`,
+  signal ? { signal } : undefined
+);
+if (!res.ok) {
+  throw new Error(`Falha ao obter telemetria: HTTP ${res.status}`);
+}
+return res.json();
+\end{lstlisting}
+
+Em \path{web/src/App.tsx}, o ciclo de \textit{polling} corre a cada 6~segundos no âmbito global e a cada 2,8~segundos nos âmbitos regional e DEE. Cada pedido incrementa um contador sequencial e cancela o anterior, impedindo que respostas lentas de um \textit{viewport} antigo sobrescrevam dados mais recentes. Nos modos regional/global, um cache geográfico temporário (TTL de 75~s quando chegam $\ge 10$ aeronaves, ou 120~s em feeds menores) reduz o desaparecimento intermitente de alvos; no modo DEE, os dados do recetor são apresentados diretamente sem essa fusão.
+
+\subsection{Agregação no Cloudflare Worker}
+
+O módulo \path{worker/src/index.ts} responde a \texttt{/api/live-traffic} iniciando em paralelo a consulta ao \texttt{dump1090} DEE, à fonte regional (\texttt{adsb.fi}, com fallback para \texttt{adsb.lol}) e aos hubs globais. Os resultados são fundidos num \texttt{Map} indexado por código hexadecimal; quando a estação DEE também deteta um alvo já presente noutra fonte, o registo recebe a proveniência local e as métricas geodésicas calculadas com \path{worker/src/geo.ts}:
+
+\begin{lstlisting}
+distKm = Math.round(haversineKm(...) * 100) / 100;
+azimuth = Math.round(calculateAzimuth(...) * 10) / 10;
+pNorm = distKm > 0.001
+  ? Math.round((rssi + 20 * Math.log10(distKm)) * 100) / 100
+  : rssi;
+\end{lstlisting}
+
+O helper \texttt{fetchJsonWithEdgeCache} utiliza a Cache API da Cloudflare e escreve assincronamente com \texttt{ctx.waitUntil}, reduzindo latência e pressão sobre APIs externas.
+
+\subsection{Otimização dos Mapas 2D e 3D}
+
+Em \path{web/src/components/FlightRadarMap.tsx}, os marcadores Leaflet são indexados por hex e atualizados seletivamente: a posição só é alterada se latitude/longitude mudarem, e o HTML do ícone ou tooltip só é reconstruído quando a respetiva chave visual muda. O \textit{dead reckoning} corre a 1~Hz, limita-se a 7~segundos e pausa durante animações de zoom ou quando o separador está oculto.
+
+Em \path{web/src/components/ThreeRadarScope.tsx}, o radar 3D mantém até 200 aeronaves ordenadas por distância e reutiliza malhas Three.js inalteradas, libertando explicitamente geometrias, materiais e texturas quando uma aeronave sai de cena ou altera a assinatura visual.
+
+\subsection{Análise RF, Matemática Partilhada e Replay}
+
+O componente \path{web/src/components/RfAnalyticsView.tsx} processa apenas amostras \texttt{rx\_dee} com distância, azimute e RSSI numéricos, dividindo o horizonte em 24 setores de $15^\circ$. Em \path{web/src/App.tsx}, o histórico de 24~horas guarda a distância máxima por par (hex, setor), com limite de 1200 entradas e persistência em \texttt{localStorage} espaçada no máximo a cada 15~segundos. As funções geodésicas e RF (\texttt{haversineDistanceKm}, \texttt{calculateAzimuthDeg}, \texttt{slantRangeKm}, \texttt{calculateFsplDb} e \texttt{calculateNormalizedPower}) estão centralizadas em \path{shared/radioMath.ts}.
+
+No módulo \path{web/src/components/ReplayView.tsx}, o utilizador pode carregar até 35 snapshots da API ou importar um ficheiro JSON local via \texttt{FileReader}, marcando as aeronaves importadas como \texttt{offline\_import} e validando a estrutura antes de iniciar a reprodução.
+
+\section{Cockpit Simulado: Proveniência dos Dados}
+\label{sec:cockpit}
+
+O componente \path{web/src/components/CockpitPfdOverlay.tsx} sobrepõe uma cabine ilustrativa à vista 3D do mapa. Os parâmetros reais recebidos por ADS-B (velocidade de solo, rumo, altitude, taxa vertical e meteorologia quando disponível) são apresentados diretamente; valores ausentes surgem como \texttt{---} ou \texttt{N/D}. Elementos não presentes no protocolo ADS-B — como atitude vertical estimada a partir da razão de subida/descida, indicadores de motor (N1/EGT), piloto automático, combustível ou hidráulica — são estimados graficamente para completar a visualização, mantendo visíveis os indicadores \texttt{SIM}, \texttt{ATT · EST} e \texttt{N/D}. O ecrã do copiloto espelha a mesma telemetria para coerência visual.
+
+\section{Aplicação Móvel Android (Fase 3)}
+
+A aplicação Android é gerada a partir da SPA web com Capacitor (\path{web/capacitor.config.ts}, \texttt{appId: pt.isep.staer.radar}) e executada numa WebView com esquema HTTPS. O workflow \path{.github/workflows/build-android-apk.yml} automatiza a compilação em Node.js~20 e Java~17, publicando o artefacto \texttt{STAER-Radar-Android-APK} (\path{app-debug.apk}). A Figura~\ref{fig:ss-mobile} apresenta exemplos da interface em ecrã móvel.
+
+Para compilação local (Windows/PowerShell), com Node.js, JDK~17 e Android SDK instalados:
+\begin{lstlisting}
+npm --prefix web ci
+npm --prefix web run build
+cd web
+npx cap sync android
+cd android
+.\gradlew.bat assembleDebug
+\end{lstlisting}
+
+\section{Testes, Validação e Segurança}
+\label{sec:testes}
+
+A validação automatizada do projeto inclui testes unitários em Vitest (\path{web/src/__tests__/radioMath.test.ts}), verificação estática de tipos em TypeScript/Vite e compilação contínua do APK Android via GitHub Actions. Os 7 testes unitários validam distância nula, distância Porto--Lisboa, azimutes cardeais, distância oblíqua 3D (\textit{slant range}), FSPL a 1090~MHz, potência normalizada, conversões de unidades e continuidade de arcos ortodrómicos. A Tabela~\ref{tab:testes} delimita o alcance de cada camada de verificação.
+
+\begin{table}[H]
+\centering
+\caption{Resumo das camadas de verificação e respetiva cobertura.}\label{tab:testes}
+\begin{tabular}{@{}L{3.1cm}L{5.5cm}L{5.4cm}@{}}
+\toprule
+\textbf{Verificação} & \textbf{O que assegura} & \textbf{O que não cobre automaticamente} \\
+\midrule
+Testes Vitest & Correção matemática das funções geodésicas e RF partilhadas. & Integração real com feeds ADS-B, mapas ou WebView Android. \\
+Build TS/Vite & Consistência de tipos e empacotamento dos assets Web. & Desempenho em tempo real (FPS) ou disponibilidade de APIs externas. \\
+Build Gradle (CI) & Geração reprodutível do APK Android de depuração. & Validação de gestos táteis, WebGL e GPS em dispositivo físico. \\
+Testes manuais & Fluxos ponta-a-ponta, vistas 2D/3D, Replay e análise RF. & Execução automatizada em cada \textit{commit}. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Em matéria de segurança e boas práticas, todas as chaves privilegiadas (Supabase e tokens Cloudflare) são mantidas exclusivamente como \textit{secrets} de ambiente no Worker/CI, nunca expostas no código cliente ou no repositório. A operação do sistema permanece sujeita à disponibilidade e limites de utilização dos fornecedores externos de telemetria, metadados e \textit{tiles} cartográficos.
+
+\section{Conclusões e Trabalho Futuro}
+\label{sec:conclusao}
+
+\subsection{Conclusões}
+
+O desenvolvimento do \textbf{STAER Radar} cumpriu integralmente os objetivos propostos para as três fases do projeto na unidade curricular de STAER. Na \textbf{Fase~1}, foi assegurada a recolha de dados Modo~S do \texttt{dump1090} da estação DEE/ISEP, a sua persistência em base de dados local SQLite através de um servidor Python (FastAPI) e o enriquecimento com fontes externas de metadados de voo e meteorologia, estendendo-se ainda a solução para uma arquitetura cloud em Cloudflare Workers e Supabase PostgreSQL. Na \textbf{Fase~2}, a interface web disponibilizou visualização interativa 2D e 3D, filtros multi-critério, alertas de emergência, reprodução histórica e análise polar RF, permitindo relacionar a assimetria de cobertura observada a 1090~MHz com fenómenos de linha de vista, zona de Fresnel e atenuação por estruturas construtivas. Na \textbf{Fase~3}, a integração com Capacitor permitiu disponibilizar a aplicação em formato APK Android a partir da mesma base de código, com compilação automatizada em CI.
+
+Do ponto de vista de engenharia de software, a adoção de cache de borda, \textit{culling} por \textit{viewport}, atualização seletiva de marcadores Leaflet e reutilização de malhas Three.js revelou-se decisiva para manter a aplicação responsiva mesmo perante cenários com centenas de aeronaves. Paralelamente, a separação clara entre telemetria real ADS-B e elementos estimados ou simulados (como o \textit{dead reckoning}, a potência normalizada em dBFS e os instrumentos do cockpit 3D) garantiu rigor técnico na interpretação dos dados apresentados.
+
+\subsection{Limitações Conhecidas}
+
+\begin{itemize}
+  \item \textbf{Dependência de fontes externas:} dados enriquecidos (rotas, fotografias, METAR) e \textit{tiles} de mapa dependem de serviços de terceiros sujeitos a latência, \textit{rate limits} e indisponibilidade temporária.
+  \item \textbf{Natureza não calibrada da análise RF:} o RSSI em dBFS depende do ganho do recetor SDR e o tráfego de oportunidade não é uniforme em todos os azimutes, impedindo o isolamento exato da atenuação de cada edifício individual.
+  \item \textbf{Cobertura de testes automatizados:} os testes unitários atuais concentram-se na biblioteca matemática \texttt{radioMath}; fluxos de \textit{polling}, cache, importação JSON e renderização 3D são validados apenas manualmente.
+  \item \textbf{Ausência de \textit{benchmark} formal:} embora tenham sido aplicadas otimizações de renderização e cache, não foi conduzida uma medição controlada de FPS e consumo de memória em diferentes dispositivos móveis.
+\end{itemize}
+
+\subsection{Trabalho Futuro}
+
+Como evolução natural do projeto, destacam-se quatro linhas de trabalho:
+\begin{enumerate}
+  \item \textbf{Calibração e caracterização RF avançada:} cruzar o diagrama polar de receção com um modelo digital de terreno/edifícios (DTM/DSM) em torno do ISEP para sobrepor o perfil teórico de linha de vista ao alcance empírico observado.
+  \item \textbf{Expansão dos testes automatizados:} introduzir testes de integração com dados simulados para a normalização da API, filtros, proveniência \texttt{rx\_dee} e importação de snapshots Replay.
+  \item \textbf{Modo offline alargado na aplicação Android:} incluir cache local de \textit{tiles} vetoriais para a região do Porto, permitindo demonstrações Replay integralmente offline.
+  \item \textbf{Avaliação de desempenho e assinatura de produção:} realizar \textit{benchmarks} de FPS/memória em dispositivos Android representativos e configurar assinatura de \textit{release} para distribuição fora do ambiente de depuração.
+\end{enumerate}
+
+\section{Referências}
+
+\begin{itemize}
+  \item \textbf{Repositório do projeto:} \url{https://github.com/VascoMagolo/astra-staer}
+  \item \textbf{Aplicação publicada:} \url{https://astra-staer.vascomagolo.workers.dev/}
+  \item \textbf{Documentação interna e diagramas:} diretórios \texttt{docs/} e \texttt{docs/README\_DIAGRAMAS.md}.
+  \item \textbf{ICAO Annex 10, Volume IV:} \textit{Surveillance and Collision Avoidance Systems} (especificação Modo~S e 1090ES ADS-B).
+  \item \textbf{Documentação técnica das bibliotecas:} FastAPI (\url{https://fastapi.tiangolo.com/}), Leaflet (\url{https://leafletjs.com/}), MapLibre GL JS (\url{https://maplibre.org/}), Three.js (\url{https://threejs.org/}), Capacitor (\url{https://capacitorjs.com/}) e Cloudflare Workers (\url{https://developers.cloudflare.com/workers/}).
+\end{itemize}
+
+\clearpage
+\section{Capturas de Ecrã}
+
+As Figuras~\ref{fig:ss-radar2d} a \ref{fig:ss-mobile} ilustram as principais vistas implementadas na versão web e na aplicação Android.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\textwidth]{screenshots/report_01_radar_drawer.png}
-\caption{Mapa Radar com gaveta \texttt{FlightDrawer} aberta (\texttt{TAP1931 · CS-TPX}, \texttt{OPO → LIS}, METAR ao vivo e telemetria).}
+\includegraphics[width=0.92\textwidth]{report_01_radar_drawer.png}
+\caption{Radar 2D (Leaflet) e painel lateral de detalhe da aeronave.}\label{fig:ss-radar2d}
 \end{figure}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\textwidth]{screenshots/report_02_radar_weather.png}
-\caption{Camada meteorológica de \textbf{Vento} (Open-Meteo) com partículas animadas sobre o mapa radar.}
+\includegraphics[width=0.92\textwidth]{report_02_radar_weather.png}
+\caption{Mapa 2D com sobreposição de camada meteorológica.}\label{fig:ss-weather}
 \end{figure}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\textwidth]{screenshots/report_03_sim3d_perseguicao.png}
-\caption{Simulação 3D (\texttt{BAW698 · A319}, \texttt{z16.4}) rodada 3/4 com Mouse 2, \emph{contrail} 3D, painel \textbf{Próximos (7)} aberto e modal inferior elevado.}
+\includegraphics[width=0.92\textwidth]{report_03_sim3d_perseguicao.png}
+\caption{Simulação 3D (MapLibre GL + Three.js) em modo de câmara de perseguição.}\label{fig:ss-sim3d}
 \end{figure}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\textwidth]{screenshots/report_04_sim3d_cockpit_city3d.png}
-\caption{Simulação 3D no modo \textbf{Cockpit} com HUD aeronáutico sobre mapa \textbf{Edifícios 3D} (OpenFreeMap).}
+\includegraphics[width=0.92\textwidth]{report_04_sim3d_cockpit_city3d.png}
+\caption{Vista Cockpit ilustrativa sobreposta à cena 3D urbana.}\label{fig:ss-cockpit}
 \end{figure}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\textwidth]{screenshots/report_05_radar3d.png}
-\caption{Torre \textbf{Radar 3D} em coordenadas ENU centradas na antena DEE / ISEP.}
+\includegraphics[width=0.92\textwidth]{report_05_radar3d.png}
+\caption{Radar local 3D em referencial ENU centrado na estação DEE/ISEP.}\label{fig:ss-radar3d}
 \end{figure}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\textwidth]{screenshots/report_06_flights_list.png}
-\caption{\textbf{Lista de Voos} com estatísticas de frota, recordes ao vivo e alcance máximo DEE.}
+\includegraphics[width=0.92\textwidth]{report_06_flights_list.png}
+\caption{Lista tabular de voos com pesquisa e ordenação.}\label{fig:ss-list}
 \end{figure}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\textwidth]{screenshots/report_07_rf_analytics.png}
-\caption{\textbf{Análise RF} (\texttt{US08 — DEE / ISEP 1090 MHz}): diagrama polar 24h, dispersão RSSI/FSPL e análise azimutal.}
+\includegraphics[width=0.92\textwidth]{report_07_rf_analytics.png}
+\caption{Análise RF da estação DEE/ISEP: distribuição polar por 24 setores azimutais e métricas de sinal.}\label{fig:ss-rf}
 \end{figure}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.95\textwidth]{screenshots/report_08_replay_offline.png}
-\caption{\textbf{Replay Histórico \& Demonstração Offline} (\texttt{UC09 / UC10}).}
+\includegraphics[width=0.92\textwidth]{report_08_replay_offline.png}
+\caption{Módulo Replay para carregamento e reprodução temporal de snapshots.}\label{fig:ss-replay}
 \end{figure}
-
-\section{Registo Visual — Mobile (\texttt{390×844})}
 
 \begin{figure}[H]
 \centering
-\begin{minipage}[t]{0.47\textwidth}
-  \centering
-  \includegraphics[width=\textwidth]{screenshots/report_09_mobile_radar.png}
-  \caption{Mobile: Mapa Radar + \texttt{FlightDrawer} (\texttt{scrollWidth === 390}).}
-\end{minipage}\hfill
-\begin{minipage}[t]{0.47\textwidth}
-  \centering
-  \includegraphics[width=\textwidth]{screenshots/report_10_mobile_sim3d.png}
-  \caption{Mobile: Simulação 3D (\texttt{TAP1931 · E190}, modal \texttt{bottom: 768 < 844}).}
-\end{minipage}
+\includegraphics[width=0.45\textwidth]{report_09_mobile_radar.png}
+\hfill
+\includegraphics[width=0.45\textwidth]{report_10_mobile_sim3d.png}
+\caption{Interface da aplicação Android (Capacitor): radar 2D e simulação 3D.}\label{fig:ss-mobile}
 \end{figure}
+
+\clearpage
+\appendix
+\section{Diagramas UML}
+
+Os diagramas seguintes foram gerados a partir das fontes PlantUML mantidas no repositório. As figuras atuam como modelos de apoio arquitetural e comportamental; em caso de divergência, prevalece a implementação.
+
+\subsection{Casos de Uso e Arquitetura}
+
+\umlfigure{use_cases.png}{Casos de uso do STAER Radar}{docs/use_cases/use_cases.puml}{fig:uml-use-cases}
+\umlfigure{system_architecture.png}{Arquitetura lógica e integrações}{docs/architecture/system_architecture.puml}{fig:uml-architecture}
+\umlfigure{deployment_diagram.png}{Diagrama de implantação (cloud, local e Android)}{docs/architecture/deployment_diagram.puml}{fig:uml-deployment}
+
+\subsection{Modelo de Dados e Classes}
+
+\umlfigure{domain_model.png}{Modelo conceptual de domínio}{docs/domain_model/domain_model.puml}{fig:uml-domain}
+\umlfigure{design_class_diagram.png}{Diagrama de classes de desenho}{docs/architecture/design_class_diagram.puml}{fig:uml-design-classes}
+
+\subsection{Tráfego, Enriquecimento e Ingestão}
+
+\umlfigure{ssd_01_live_traffic.png}{Diagrama de sequência de sistema: consulta de tráfego ao vivo}{docs/us01_live_traffic/ssd_01_live_traffic.puml}{fig:uml-live-traffic-ssd}
+\umlfigure{sd_01_live_traffic.png}{Diagrama de sequência: polling de tráfego e seleção de aeronave}{docs/us01_live_traffic/sd_01_live_traffic.puml}{fig:uml-live-traffic}
+\umlfigure{sd_02_enrichment.png}{Diagrama de sequência: enriquecimento de detalhes da aeronave}{docs/us03_aircraft_details/sd_02_enrichment.puml}{fig:uml-enrichment}
+\umlfigure{sd_04_local_ingestion.png}{Diagrama de sequência: ingestão local (FastAPI/SQLite)}{docs/us07_local_ingestion/sd_04_local_ingestion.puml}{fig:uml-local-ingestion}
+
+\subsection{Snapshots, Análise RF e Replay}
+
+\umlfigure{ssd_02_record_snapshot.png}{Diagrama de sequência de sistema: gravação de snapshot}{docs/us06_cloud_recording/ssd_02_record_snapshot.puml}{fig:uml-snapshot-ssd}
+\umlfigure{sd_03_snapshot_recording.png}{Diagrama de sequência: gravação de snapshots na cloud}{docs/us06_cloud_recording/sd_03_snapshot_recording.puml}{fig:uml-snapshot-recording}
+\umlfigure{ssd_03_radio_coverage.png}{Diagrama de sequência de sistema: consulta da cobertura rádio}{docs/us08_radio_coverage/ssd_03_radio_coverage.puml}{fig:uml-radio-ssd}
+\umlfigure{sd_05_radio_analysis.png}{Diagrama de sequência: análise RF e exportação CSV}{docs/us08_radio_coverage/sd_05_radio_analysis.puml}{fig:uml-radio-analysis}
+\umlfigure{ssd_04_offline_demo.png}{Diagrama de sequência de sistema: carregar e reproduzir snapshots locais}{docs/us10_offline_demo/ssd_04_offline_demo.puml}{fig:uml-offline-replay}
 
 \end{document}

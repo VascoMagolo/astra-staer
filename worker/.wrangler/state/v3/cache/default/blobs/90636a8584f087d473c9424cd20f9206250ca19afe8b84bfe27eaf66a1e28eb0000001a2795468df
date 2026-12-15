@@ -1,0 +1,25 @@
+{ "now" : 1797331904.1,
+  "messages" : 41811397,
+  "aircraft" : [
+    {"hex":"345251","squawk":"2657","flight":"AEA185  ","lat":41.661942,"lon":-7.752852,"nucp":7,"seen_pos":1.0,"altitude":37950,"vert_rate":1408,"track":280,"speed":506,"category":"A5","mlat":[],"tisb":[],"messages":157,"seen":0.1,"rssi":-29.4},
+    {"hex":"4864ea","squawk":"1000","flight":"KLM45J  ","lat":42.089310,"lon":-7.530129,"nucp":7,"seen_pos":0.2,"altitude":24850,"vert_rate":-2368,"track":238,"speed":413,"category":"A3","mlat":[],"tisb":[],"messages":343,"seen":0.2,"rssi":-31.9},
+    {"hex":"4d0211","squawk":"1000","flight":"SVW68JK ","lat":42.028478,"lon":-7.905110,"nucp":7,"seen_pos":1.1,"altitude":15950,"vert_rate":-2112,"track":232,"speed":362,"category":"A3","mlat":[],"tisb":[],"messages":685,"seen":0.1,"rssi":-33.1},
+    {"hex":"000000","squawk":"3554","mlat":[],"tisb":[],"messages":3,"seen":58.1,"rssi":-31.2},
+    {"hex":"440175","squawk":"1000","flight":"EJU1873 ","lat":41.535443,"lon":-8.391575,"nucp":7,"seen_pos":0.4,"altitude":9850,"vert_rate":-1664,"track":272,"speed":297,"category":"A3","mlat":[],"tisb":[],"messages":1717,"seen":0.4,"rssi":-30.4},
+    {"hex":"0a00c3","squawk":"4202","lat":42.601861,"lon":-7.653383,"nucp":7,"seen_pos":50.1,"altitude":37000,"vert_rate":0,"track":301,"speed":510,"mlat":[],"tisb":[],"messages":155,"seen":45.8,"rssi":-32.8},
+    {"hex":"44d068","squawk":"7114","flight":"BEL4EW  ","lat":42.708755,"lon":-8.038559,"nucp":7,"seen_pos":20.1,"altitude":37000,"vert_rate":0,"track":220,"speed":416,"category":"A3","mlat":[],"tisb":[],"messages":303,"seen":5.6,"rssi":-33.8},
+    {"hex":"347647","squawk":"4442","flight":"IBB5206 ","lat":41.923875,"lon":-8.918024,"nucp":7,"seen_pos":7.0,"altitude":32000,"vert_rate":0,"track":7,"speed":464,"category":"A3","mlat":[],"tisb":[],"messages":3662,"seen":5.6,"rssi":-33.4},
+    {"hex":"4cae93","squawk":"4422","flight":"RYR7BY  ","lat":41.106464,"lon":-8.713906,"nucp":7,"seen_pos":1.1,"altitude":4200,"vert_rate":1024,"track":221,"speed":258,"category":"A3","mlat":[],"tisb":[],"messages":1172,"seen":1.1,"rssi":-28.5},
+    {"hex":"407fad","squawk":"2240","flight":"TOM3TB  ","lat":41.985168,"lon":-8.841497,"nucp":7,"seen_pos":2.5,"altitude":37000,"vert_rate":-64,"track":200,"speed":416,"category":"A3","mlat":[],"tisb":[],"messages":842,"seen":0.8,"rssi":-31.8},
+    {"hex":"4cac24","squawk":"5432","flight":"RYR6JN  ","lat":41.303696,"lon":-8.700317,"nucp":7,"seen_pos":0.4,"altitude":14925,"vert_rate":2560,"track":8,"speed":356,"category":"A3","mlat":[],"tisb":[],"messages":2925,"seen":0.1,"rssi":-19.0},
+    {"hex":"4b194b","squawk":"1000","flight":"SWR2066 ","lat":41.443451,"lon":-8.530197,"nucp":7,"seen_pos":0.1,"altitude":3750,"vert_rate":-256,"track":252,"speed":207,"category":"A3","mlat":[],"tisb":[],"messages":2593,"seen":0.1,"rssi":-23.5},
+    {"hex":"4402db","squawk":"1000","flight":"EJU37GF ","altitude":2350,"mlat":[],"tisb":[],"messages":2162,"seen":0.1,"rssi":-22.7},
+    {"hex":"346610","squawk":"6222","flight":"VLG2TR  ","lat":41.834564,"lon":-8.950362,"nucp":7,"seen_pos":2.0,"altitude":24575,"vert_rate":-960,"track":12,"speed":387,"category":"A3","mlat":[],"tisb":[],"messages":3872,"seen":0.3,"rssi":-32.3},
+    {"hex":"4952d3","mlat":[],"tisb":[],"messages":1724,"seen":295.7,"rssi":-30.5},
+    {"hex":"4070ed","mlat":[],"tisb":[],"messages":5580,"seen":123.8,"rssi":-32.0},
+    {"hex":"4079a9","mlat":[],"tisb":[],"messages":8341,"seen":213.5,"rssi":-32.7},
+    {"hex":"4cadf9","mlat":[],"tisb":[],"messages":4132,"seen":244.8,"rssi":-33.0},
+    {"hex":"495290","mlat":[],"tisb":[],"messages":5379,"seen":282.0,"rssi":-32.1},
+    {"hex":"49106f","squawk":"3277","flight":"RTV1B   ","altitude":1100,"mlat":[],"tisb":[],"messages":5341,"seen":0.4,"rssi":-16.1}
+  ]
+}

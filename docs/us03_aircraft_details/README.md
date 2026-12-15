@@ -1,16 +1,11 @@
-# US03 — Consultar Detalhe de uma Aeronave (UC03)
+# US03 — Detalhe de aeronave, rota e aeroporto
 
-## 1. Descrição
-Como **Observador**, pretendo selecionar uma aeronave no mapa para abrir o painel lateral com fotografia real, matrícula, modelo, companhia, rota estimada, histórico recente e telemetria completa.
+Ao selecionar uma aeronave, a aplicação pede `GET /api/aircraft/:hex` e apresenta os dados que conseguir obter: telemetria, matrícula, modelo, fabricante/operador, fotografia e crédito, rota e pontos de trilho disponíveis. Campos sem fonte ou sem correspondência podem ficar vazios.
 
----
+Quando existem coordenadas de origem/destino, o mapa desenha os segmentos de rota e permite selecionar o aeroporto para consultar o respetivo METAR. A rota e os metadados são enriquecidos no Worker com dados disponíveis de adsbdb, hexdb, Planespotters e OpenSky Tracks, com cache de borda.
 
-## 2. Diagramas
-- **SD-02 (Desenho de Sequência):** [sd_02_enrichment.puml](file:///C:/Users/vasco/Documents/astra/docs/us03_aircraft_details/sd_02_enrichment.puml) | [sd_02_enrichment.svg](file:///C:/Users/vasco/Documents/astra/docs/us03_aircraft_details/sd_02_enrichment.svg)
+Os dados de rota/foto dependem dos fornecedores externos e podem não existir ou estar desatualizados. A rota não é uma autorização nem um plano operacional de voo.
 
----
+## Diagrama
 
-## 3. Fontes de Dados
-- **adsbdb.com:** Modelo (ex.: `Airbus A320-214`), matrícula (`CS-TNP`) e rota (`LPPR` $\to$ `LPPT`).
-- **Planespotters.net:** Fotografia da aeronave real e crédito de autor.
-- **Base de Dados Local:** Trajetória recente (últimos 30 pontos) desenhada como rasto no mapa.
+- [SD de enriquecimento](sd_02_enrichment.puml)

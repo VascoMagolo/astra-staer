@@ -13,6 +13,30 @@ interface Props {
   onSelectAircraft?: (hex: string) => void;
 }
 
+function disposeObjectTree(root: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (mesh.geometry) geometries.add(mesh.geometry);
+
+    const objectMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    objectMaterials.forEach((material) => {
+      if (!material) return;
+      materials.add(material);
+      Object.values(material).forEach((value) => {
+        if (value instanceof THREE.Texture) textures.add(value);
+      });
+    });
+  });
+
+  geometries.forEach((geometry) => geometry.dispose());
+  materials.forEach((material) => material.dispose());
+  textures.forEach((texture) => texture.dispose());
+}
+
 export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelectAircraft }: Props): JSX.Element {
   const mountRef = useRef<HTMLDivElement>(null);
   const aircraftGroupRef = useRef<THREE.Group>(new THREE.Group());
@@ -36,7 +60,7 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     mountRef.current.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -100,14 +124,45 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
     };
     renderer.domElement.addEventListener('click', handlePointerDown);
 
-    let reqId: number;
-    const animate = () => {
+    let reqId = 0;
+    let lastFrameTime = 0;
+    const animate = (time: number) => {
+      const deltaSeconds = lastFrameTime ? Math.min((time - lastFrameTime) / 1000, 0.1) : 0;
+      lastFrameTime = time;
       reqId = requestAnimationFrame(animate);
-      beam.rotation.z -= 0.015;
+      beam.rotation.z -= 0.9 * deltaSeconds;
+      const smoothFactor = 1 - Math.exp(-5 * deltaSeconds);
+      aircraftGroupRef.current.children.forEach((object) => {
+        const target = object.userData.targetPosition;
+        if (target instanceof THREE.Vector3) {
+          object.position.lerp(target, smoothFactor);
+          object.children.forEach((child) => {
+            if (!child.userData.dropLine) return;
+            const position = (child as THREE.Line).geometry.getAttribute('position');
+            position.setY(0, -object.position.y);
+            position.needsUpdate = true;
+          });
+        }
+      });
       controls.update();
       renderer.render(scene, camera);
     };
-    animate();
+    const startAnimation = () => {
+      if (document.visibilityState === 'visible' && reqId === 0) {
+        lastFrameTime = 0;
+        reqId = requestAnimationFrame(animate);
+      }
+    };
+    const stopAnimation = () => {
+      if (reqId !== 0) cancelAnimationFrame(reqId);
+      reqId = 0;
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') startAnimation();
+      else stopAnimation();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    startAnimation();
 
     const handleResize = () => {
       if (!mountRef.current) return;
@@ -119,16 +174,21 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
         renderer.setSize(w, h);
       }
     };
-    window.addEventListener('resize', handleResize);
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(mountRef.current);
+    handleResize();
 
     return () => {
-      cancelAnimationFrame(reqId);
-      window.removeEventListener('resize', handleResize);
+      stopAnimation();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      resizeObserver.disconnect();
       renderer.domElement.removeEventListener('click', handlePointerDown);
-      try {
-        renderer.dispose();
-      } catch (_) {}
+      controls.dispose();
+      disposeObjectTree(scene);
+      renderer.dispose();
       if (mountRef.current) mountRef.current.innerHTML = '';
+      sceneRef.current = null;
+      cameraRef.current = null;
     };
   }, []);
 
@@ -143,11 +203,22 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
   // Atualização de Aeronaves + Linhas Verticais ao Solo (Drop-lines)
   useEffect(() => {
     const group = aircraftGroupRef.current;
-    group.clear();
+    const existingByHex = new Map<string, THREE.Group>();
+    group.children.forEach((object) => {
+      const hex = object.userData.hex;
+      if (typeof hex === 'string') existingByHex.set(hex, object as THREE.Group);
+    });
 
-    // Limita às ~180 aeronaves mais próximas da antena DEE para nitidez em 3D
+    // Limita às 200 aeronaves mais próximas da antena DEE para nitidez em 3D
     const localList = (aircraft || [])
-      .filter((ac) => ac && typeof ac.lat === 'number' && typeof ac.lon === 'number')
+      .filter((ac) => ac && Number.isFinite(ac.lat) && Number.isFinite(ac.lon))
+      .map((ac) => {
+        const dx = (ac.lon! - STATION_COORDINATES.lon) * 111.32 * Math.cos(STATION_COORDINATES.lat * (Math.PI / 180)) * 1.1;
+        const dz = -(ac.lat! - STATION_COORDINATES.lat) * 110.57 * 1.1;
+        return { ac, dx, dz, distanceSquared: dx * dx + dz * dz };
+      })
+      .filter(({ distanceSquared }) => distanceSquared <= 350 * 350)
+      .sort((a, b) => a.distanceSquared - b.distanceSquared)
       .slice(0, 200);
 
     const makeTextSprite = (label: string, bg: string) => {
@@ -171,19 +242,48 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
       return sp;
     };
 
-    localList.forEach((ac) => {
-      const dx = (ac.lon! - STATION_COORDINATES.lon) * 111.32 * Math.cos(STATION_COORDINATES.lat * (Math.PI / 180)) * 1.1;
-      const dz = -(ac.lat! - STATION_COORDINATES.lat) * 110.57 * 1.1;
+    localList.forEach(({ ac, dx, dz }) => {
       const dy = (((ac.altitude ?? 10000) || 10000) / 40000) * 42 + 4;
-
-      if (Math.hypot(dx, dz) > 350) return;
 
       const isSelected = ac.hex === selectedHex;
       const isEmergency = Boolean(ac.squawk && ['7700', '7600', '7500'].includes(ac.squawk));
       const color = isEmergency ? 0xea4335 : isSelected ? 0xfbbc04 : (ac.altitude ?? 0) < 10000 ? 0x34a853 : 0x1a73e8;
+      const hasTrack = typeof ac.track === 'number';
+      const hasDirectionVector = hasTrack && typeof ac.speed === 'number' && ac.speed > 50;
+      const vecLen = hasDirectionVector ? Math.min(22, Math.max(6, ac.speed! / 28)) : 0;
+      const showLabel = isSelected || isEmergency || ac.source === 'rx_dee';
+      const altFl = typeof ac.altitude === 'number' ? `FL${Math.round(ac.altitude / 100)}` : '';
+      const label = showLabel ? `${ac.callsign || ac.hex.toUpperCase()} ${altFl}`.trim() : '';
+      const labelBg = isEmergency
+        ? 'rgba(234,67,53,0.9)'
+        : isSelected
+        ? 'rgba(245,158,11,0.9)'
+        : 'rgba(26,115,232,0.82)';
+      const displaySignature = JSON.stringify([color, isSelected, isEmergency, hasTrack, vecLen, showLabel, label, labelBg]);
+      const existing = existingByHex.get(ac.hex);
+      const existingTarget = existing?.userData.targetPosition;
+      if (
+        existing &&
+        existing.userData.displaySignature === displaySignature &&
+        existingTarget instanceof THREE.Vector3
+      ) {
+        existingTarget.set(dx, dy, dz);
+        if (hasTrack) existing.rotation.y = -ac.track! * (Math.PI / 180);
+        existingByHex.delete(ac.hex);
+        return;
+      }
 
       const acMesh = new THREE.Group();
-      acMesh.userData = { hex: ac.hex };
+      const targetPosition = new THREE.Vector3(dx, dy, dz);
+      acMesh.userData = { hex: ac.hex, targetPosition, displaySignature };
+      if (existing) {
+        acMesh.position.copy(existing.position);
+        group.remove(existing);
+        disposeObjectTree(existing);
+        existingByHex.delete(ac.hex);
+      } else {
+        acMesh.position.copy(targetPosition);
+      }
 
       const body = new THREE.Mesh(
         new THREE.ConeGeometry(1.3, 6, 8),
@@ -198,21 +298,18 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
       );
       acMesh.add(wings);
 
-      acMesh.position.set(dx, dy, dz);
       if (typeof ac.track === 'number') {
         acMesh.rotation.y = -ac.track * (Math.PI / 180);
       }
       group.add(acMesh);
 
       // Vetor de rumo/velocidade à frente da aeronave no espaço 3D
-      if (typeof ac.track === 'number' && typeof ac.speed === 'number' && ac.speed > 50) {
-        const rad = (ac.track * Math.PI) / 180;
-        const vecLen = Math.min(22, Math.max(6, ac.speed / 28));
+      if (hasDirectionVector) {
         const vecGeo = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(dx, dy, dz),
-          new THREE.Vector3(dx + Math.sin(rad) * vecLen, dy, dz - Math.cos(rad) * vecLen)
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0, 0, -vecLen)
         ]);
-        group.add(
+        acMesh.add(
           new THREE.Line(
             vecGeo,
             new THREE.LineBasicMaterial({ color, transparent: true, opacity: isSelected ? 0.95 : 0.48 })
@@ -221,26 +318,30 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
       }
 
       // Etiqueta 3D para avião selecionado, emergência ou contactos diretos DEE
-      if (isSelected || isEmergency || ac.source === 'rx_dee') {
-        const altFl = typeof ac.altitude === 'number' ? `FL${Math.round(ac.altitude / 100)}` : '';
-        const sp = makeTextSprite(
-          `${ac.callsign || ac.hex.toUpperCase()} ${altFl}`.trim(),
-          isEmergency ? 'rgba(234,67,53,0.9)' : isSelected ? 'rgba(245,158,11,0.9)' : 'rgba(26,115,232,0.82)'
-        );
-        sp.position.set(dx, dy + 6, dz);
-        group.add(sp);
+      if (showLabel) {
+        const sp = makeTextSprite(label, labelBg);
+        sp.position.set(0, 6, 0);
+        acMesh.add(sp);
       }
 
       // Linha vertical de projeção no plano de radar (mostra altitude real no espaço 3D)
       const dropGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(dx, 0, dz),
-        new THREE.Vector3(dx, dy, dz)
+        new THREE.Vector3(0, -dy, 0),
+        new THREE.Vector3(0, 0, 0)
       ]);
+      const maxDrop = Math.max(dy, acMesh.position.y);
+      dropGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, -maxDrop / 2, 0), maxDrop / 2);
       const dropLine = new THREE.Line(
         dropGeo,
         new THREE.LineBasicMaterial({ color, transparent: true, opacity: isSelected ? 0.85 : 0.32 })
       );
-      group.add(dropLine);
+      dropLine.userData.dropLine = true;
+      acMesh.add(dropLine);
+    });
+
+    existingByHex.forEach((object) => {
+      group.remove(object);
+      disposeObjectTree(object);
     });
   }, [aircraft, selectedHex]);
 

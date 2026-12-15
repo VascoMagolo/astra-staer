@@ -1,10 +1,9 @@
-# US02 — Filtrar Aeronaves (UC02)
+# US02 — Filtrar tráfego
 
-## 1. Descrição
-Como **Observador**, pretendo filtrar as aeronaves apresentadas no mapa por patamares de altitude (ex.: $< 10\,000\text{ ft}$ ou $> 10\,000\text{ ft}$), companhia aérea, intensidade de sinal RSSI ou área geográfica, para isolar tráfego de interesse e em aproximação aos aeródromos.
+O utilizador pode escolher o âmbito **Mundo**, **Regional** ou **DEE Porto**. No painel de filtros pode limitar a altitude a todos, abaixo de 10 000 ft ou a partir de 10 000 ft, e selecionar todas as aeronaves, tráfego DEE, TAP, Ryanair ou widebody.
 
----
+Os filtros de âmbito, altitude e viewport são enviados à API quando suportados; a seleção de companhia/tipo é aplicada no cliente. A pesquisa global da interface é descrita em [US04](../us04_search_aircraft/README.md).
 
-## 2. Regras e Operação
-- Os filtros são aplicados dinamicamente tanto no cliente (reatividade imediata) como no servidor FastAPI através de *query parameters* (`min_alt`, `max_alt`, `operator`, `min_rssi`).
-- A contagem total de aeronaves correspondentes é atualizada em tempo real no HUD.
+Camadas adicionais do mapa: vento, temperatura, humidade ou chuva. Estas são opções de visualização, não filtros de tráfego. A contagem pode diferir da quantidade desenhada devido ao limite de marcadores e à agregação/limitação de tráfego global.
+
+Parâmetros HTTP suportados pelo endpoint de tráfego incluem `scope`, limites geográficos/centro e distância, zoom, `min_alt`, `max_alt`, `operator` e `min_rssi`. A API efetiva está em [worker/src/index.ts](../../worker/src/index.ts).

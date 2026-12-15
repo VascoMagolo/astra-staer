@@ -89,9 +89,9 @@ export default function FlightRadarMap({
   const rainTileRef = useRef<L.TileLayer | null>(null);
   const userMarkerRef = useRef<L.Marker | null>(null);
   const markersRef = useRef<{ [hex: string]: L.Marker }>({});
-  const lastIconHtmlRef = useRef<{ [hex: string]: string }>({});
+  const lastIconKeyRef = useRef<{ [hex: string]: string }>({});
   const markerStateRef = useRef<{
-    [hex: string]: { lat: number; lon: number; zIndex: number; tooltipHtml: string };
+    [hex: string]: { lat: number; lon: number; zIndex: number; tooltipHtml: string; tooltipKey: string };
   }>({});
   const drOriginRef = useRef<{
     [hex: string]: { lat: number; lon: number; speedKt: number; trackDeg: number; ts: number };
@@ -469,10 +469,31 @@ export default function FlightRadarMap({
       const size = isSelected || isEmergency ? 28 : zoom < 5 ? 18 : 23;
       const labelTitle = ac.callsign || ac.hex.toUpperCase();
       const typeTag = ac.type_code ? ` · ${ac.type_code}` : '';
-
-      const iconHtml = `
+      const targetZ = isEmergency ? 1200 : isSelected ? 1000 : 0;
+      const prev = markerStateRef.current[ac.hex];
+      const isComparedOther = compareDee && ac.source !== 'rx_dee' && !isSelected && !isEmergency;
+      const iconKey = JSON.stringify([
+        rot,
+        size,
+        color,
+        isEmergency,
+        isSelected,
+        isComparedOther,
+        compareDee && ac.source === 'rx_dee',
+        renderLabel,
+        labelBg,
+        labelFg,
+        labelBorder,
+        labelTitle,
+        typeTag,
+        ac.squawk
+      ]);
+      const needsNewIcon = !markersRef.current[ac.hex] || lastIconKeyRef.current[ac.hex] !== iconKey;
+      let customIcon: L.DivIcon | undefined;
+      if (needsNewIcon) {
+        const iconHtml = `
         <div style="display:flex; flex-direction:column; align-items:center; position:relative; ${
-          compareDee && ac.source !== 'rx_dee' && !isSelected && !isEmergency ? 'opacity:0.55;' : ''
+          isComparedOther ? 'opacity:0.55;' : ''
         }">
           ${
             isEmergency
@@ -502,26 +523,33 @@ export default function FlightRadarMap({
         </div>
       `;
 
-      const customIcon = L.divIcon({
-        className: 'plane-icon',
-        html: iconHtml,
-        iconSize: [size, size],
-        iconAnchor: [size / 2, size / 2]
-      });
+        customIcon = L.divIcon({
+          className: 'plane-icon',
+          html: iconHtml,
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2]
+        });
+      }
 
-      const modelText = ac.model || (ac.type_code ? `Tipo ${ac.type_code}` : 'Clique para detalhes');
-      const regText = ac.registration ? ` (${ac.registration})` : '';
-      const altText = typeof ac.altitude === 'number' ? `${ac.altitude.toLocaleString()} ft` : '—';
-      const spdText = typeof ac.speed === 'number' ? `${ac.speed} kt` : '—';
-      const tooltipHtml = `
+      const tooltipKey = JSON.stringify([
+        labelTitle,
+        ac.registration,
+        isEmergency,
+        ac.model,
+        ac.type_code,
+        ac.altitude,
+        ac.speed
+      ]);
+      const tooltipHtml =
+        prev?.tooltipKey === tooltipKey
+          ? prev.tooltipHtml
+          : `
         <div style="font-family: Inter, system-ui, sans-serif; font-size: 11px; line-height: 1.4;">
-          <div style="font-weight: 700;">${labelTitle}${regText}${isEmergency ? ' · EMERGÊNCIA' : ''}</div>
-          <div style="color: #8ab4f8; font-weight: 500;">${modelText}</div>
-          <div style="opacity: 0.8; font-variant-numeric: tabular-nums;">${altText} · ${spdText}</div>
+          <div style="font-weight: 700;">${labelTitle}${ac.registration ? ` (${ac.registration})` : ''}${isEmergency ? ' · EMERGÊNCIA' : ''}</div>
+          <div style="color: #8ab4f8; font-weight: 500;">${ac.model || (ac.type_code ? `Tipo ${ac.type_code}` : 'Clique para detalhes')}</div>
+          <div style="opacity: 0.8; font-variant-numeric: tabular-nums;">${typeof ac.altitude === 'number' ? `${ac.altitude.toLocaleString()} ft` : '—'} · ${typeof ac.speed === 'number' ? `${ac.speed} kt` : '—'}</div>
         </div>
       `;
-
-      const targetZ = isEmergency ? 1200 : isSelected ? 1000 : 0;
 
       try {
         const shouldDr =
@@ -533,7 +561,6 @@ export default function FlightRadarMap({
 
         if (markersRef.current[ac.hex]) {
           const marker = markersRef.current[ac.hex];
-          const prev = markerStateRef.current[ac.hex];
           if (!prev || prev.lat !== acLat || prev.lon !== acLon) {
             marker.setLatLng([acLat, acLon]);
             if (shouldDr) {
@@ -544,27 +571,27 @@ export default function FlightRadarMap({
           } else if (shouldDr && !drOriginRef.current[ac.hex]) {
             drOriginRef.current[ac.hex] = { lat: acLat, lon: acLon, speedKt: ac.speed!, trackDeg: ac.track!, ts: Date.now() };
           }
-          if (lastIconHtmlRef.current[ac.hex] !== iconHtml) {
+          if (customIcon) {
             marker.setIcon(customIcon);
-            lastIconHtmlRef.current[ac.hex] = iconHtml;
+            lastIconKeyRef.current[ac.hex] = iconKey;
           }
           if (!prev || prev.zIndex !== targetZ) {
             marker.setZIndexOffset(targetZ);
           }
-          if (!prev || prev.tooltipHtml !== tooltipHtml) {
+          if (!prev || prev.tooltipKey !== tooltipKey) {
             marker.setTooltipContent(tooltipHtml);
           }
-          markerStateRef.current[ac.hex] = { lat: acLat, lon: acLon, zIndex: targetZ, tooltipHtml };
+          markerStateRef.current[ac.hex] = { lat: acLat, lon: acLon, zIndex: targetZ, tooltipHtml, tooltipKey };
         } else {
           const marker = L.marker([acLat, acLon], {
-            icon: customIcon,
+            icon: customIcon!,
             zIndexOffset: targetZ
           }).addTo(map);
           marker.bindTooltip(tooltipHtml, { direction: 'top', offset: [0, -10], opacity: 0.96 });
           marker.on('click', () => onSelectRef.current(ac.hex));
           markersRef.current[ac.hex] = marker;
-          lastIconHtmlRef.current[ac.hex] = iconHtml;
-          markerStateRef.current[ac.hex] = { lat: acLat, lon: acLon, zIndex: targetZ, tooltipHtml };
+          lastIconKeyRef.current[ac.hex] = iconKey;
+          markerStateRef.current[ac.hex] = { lat: acLat, lon: acLon, zIndex: targetZ, tooltipHtml, tooltipKey };
           if (shouldDr) {
             drOriginRef.current[ac.hex] = { lat: acLat, lon: acLon, speedKt: ac.speed!, trackDeg: ac.track!, ts: Date.now() };
           }
@@ -578,7 +605,7 @@ export default function FlightRadarMap({
           markersRef.current[hex].remove();
         } catch (_) {}
         delete markersRef.current[hex];
-        delete lastIconHtmlRef.current[hex];
+        delete lastIconKeyRef.current[hex];
         delete markerStateRef.current[hex];
         delete drOriginRef.current[hex];
       }

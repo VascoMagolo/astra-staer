@@ -1,22 +1,30 @@
-# Casos de Uso Globais (Use Case Diagram) — STAER
+# Casos de uso
 
-Este módulo reúne o catálogo geral de casos de uso e o diagrama de casos de uso do sistema, definindo a fronteira do sistema STAER, atores humanos e de sistema, e relações `<<extend>>` e `<<include>>`.
+O catálogo abaixo descreve a aplicação entregue, não funcionalidades planeadas. O diagrama editável está em [use_cases.puml](use_cases.puml).
 
----
+## Atores
 
-## 1. Diagramas
+- **Observador:** explora o tráfego e as visualizações.
+- **Analista:** consulta a vista RF e exporta amostras CSV.
+- **Apresentador:** usa o Replay de snapshots.
+- **Cron do Worker:** grava snapshots periodicamente quando a fonte e Supabase estão configurados.
+- **Fontes externas:** dump1090 DEE, OpenSky, adsb.fi, serviços de metadados, meteorologia e mapas.
 
-- **Fonte PlantUML:** [use_cases.puml](file:///C:/Users/vasco/Documents/astra/docs/use_cases/use_cases.puml)
-- **Ficheiro Vetorial SVG:** [use_cases.svg](file:///C:/Users/vasco/Documents/astra/docs/use_cases/use_cases.svg)
+## Casos
 
----
+| ID | Caso | Implementação |
+| --- | --- | --- |
+| UC01 | Ver tráfego ao vivo | Mapa Radar 2D, Radar 3D local, simulação 3D e lista de voos |
+| UC02 | Filtrar tráfego | Âmbitos Mundo/Regional/DEE, altitude e categorias de frota |
+| UC03 | Consultar aeronave e rota | Painel, fotografia/metadados disponíveis, rota, rasto e METAR |
+| UC04 | Pesquisar | Callsign, hex, matrícula, modelo/tipo, operador e squawk |
+| UC05 | Usar localização | Mostrar posição GPS permitida e centrar o mapa |
+| UC06 | Gravar snapshot | Cron de 1 minuto para Supabase |
+| UC07 | Executar localmente | API FastAPI com armazenamento/cache SQLite |
+| UC08 | Analisar RF | Gráficos no cliente, histórico local até 24 h e exportação CSV |
+| UC09 | Obter snapshots | API cloud ou JSON local preparado para Replay |
+| UC10 | Reproduzir tráfego | Controlo de frames e velocidades de Replay |
+| UC11 | Alertar | Destaque visual de squawks e alertas sonoros opcionais |
+| UC12 | Enriquecer dados | Fontes externas e cache do Worker |
 
-## 2. Atores
-
-- **Observador (Primário):** Consulta o mapa em tempo real, aplica filtros, consulta detalhes de voo e faz pesquisas.
-- **Analista de Rádio (Primário):** Executa a análise de atenuação eletromagnética, alcance e diagramas polares para o relatório.
-- **Apresentador (Primário):** Executa a demonstração do sistema em modo 100% offline (Replay) durante a defesa presencial.
-- **Temporizador (Sistema):** Dispara a ingestão local periódica e a gravação de snapshots para a Cloud.
-- **Recetor dump1090 (Apoio):** Fornece telemetria bruta Modo S (`aircraft.json` e `receiver.json`).
-- **Serviços de Enriquecimento (Apoio):** `adsbdb.com`, `planespotters.net`, `aviationweather.gov`.
-- **Fornecedor de Cartografia (Apoio):** CartoDB Dark Matter / OpenStreetMap / MBTiles locais.
+O Replay de JSON local não desativa todos os pedidos de rede: cartografia, imagens ou camadas externas podem continuar a depender da Internet.

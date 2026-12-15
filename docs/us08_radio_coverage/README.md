@@ -1,24 +1,26 @@
-# US08 — Analisar Cobertura Rádio e Perdas Construtivas (UC08)
+# US08 — Análise RF da estação DEE/ISEP
 
-## 1. Descrição
-Como **Analista de Rádio**, pretendo processar o histórico de telemetria registado pela antena do DEE para calcular o alcance máximo, o diagrama polar de sinal e a atenuação relativa $\Delta L$, identificando as zonas cegas causadas pelos elementos construtivos do edifício.
+A vista **Análise RF** apresenta os contactos de origem `rx_dee` que têm distância, azimute e RSSI disponíveis. Inclui:
 
----
+- alcance atual e diagrama polar dividido em 24 setores de 15°;
+- envelope acumulado do histórico local mantido pelo browser (até 24 horas);
+- sinal RSSI em dBFS por distância, com curva teórica FSPL de referência a 1090 MHz;
+- potência normalizada `P_norm = RSSI + 20 log10(d)` e indicação heurística de setores com valor abaixo da média;
+- exportação CSV das amostras DEE atuais.
 
-## 2. Diagramas
-- **SSD-03 (Sequência de Sistema):** [ssd_03_radio_coverage.puml](file:///C:/Users/vasco/Documents/astra/docs/us08_radio_coverage/ssd_03_radio_coverage.puml) | [ssd_03_radio_coverage.svg](file:///C:/Users/vasco/Documents/astra/docs/us08_radio_coverage/ssd_03_radio_coverage.svg)
-- **SD-05 (Sequência de Desenho):** [sd_05_radio_analysis.puml](file:///C:/Users/vasco/Documents/astra/docs/us08_radio_coverage/sd_05_radio_analysis.puml) | [sd_05_radio_analysis.svg](file:///C:/Users/vasco/Documents/astra/docs/us08_radio_coverage/sd_05_radio_analysis.svg)
+O histórico do polar é guardado em `localStorage` deste browser, não numa análise científica centralizada. Os valores são observacionais e dependem do ganho, equipamento, altitude, tráfego e condições de receção. A indicação `ΔL` apresentada é uma comparação heurística entre setores; não comprova, por si só, atenuação causada por um material de construção. Não há nesta vista pipeline de análise com intervalos de confiança nem exportação de gráficos para PDF.
 
----
+## Modelo de referência
 
-## 3. Modelo Matemático Eletromagnético (1090 MHz)
-1. **Distância Oblíqua 3D (Slant Range):**
-   $$d = \sqrt{(R \cdot \Delta\sigma)^2 + \left(\frac{h_{\text{Tx}} - h_{\text{Rx}}}{1000}\right)^2}$$
-2. **Perda em Espaço Livre (FSPL):**
-   $$\text{FSPL (dB)} = 20\log_{10}(d_{\text{km}}) + 93.18$$
-3. **Potência Normalizada:**
-   $$P_{\text{norm}} = \text{RSSI} + 20\log_{10}(d_{\text{km}})$$
-4. **Atenuação Relativa Construtiva ($\Delta L$):**
-   $$\Delta L_{\text{setor}} = P_{\text{norm, ref}} - P_{\text{norm, setor}}$$
-   - Atenuação de betão armado estrutural: $18\text{ dB}$ a $28\text{ dB}$.
-   - Atenuação de vidro duplo térmico: $25\text{ dB}$ a $35\text{ dB}$.
+Para distância em km e frequência em MHz:
+
+`FSPL(dB) = 20 log10(d) + 20 log10(f) + 32.44`
+
+`P_norm(dB) = RSSI(dBFS) + 20 log10(d_km)`
+
+O RSSI em dBFS não é uma potência absoluta em dBm. Comparações são válidas apenas com o mesmo recetor e ganho compatível.
+
+## Diagramas
+
+- [SSD de cobertura](ssd_03_radio_coverage.puml)
+- [SD de análise](sd_05_radio_analysis.puml)
