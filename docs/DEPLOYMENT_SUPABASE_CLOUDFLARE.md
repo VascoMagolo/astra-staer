@@ -31,7 +31,17 @@ No dashboard Cloudflare, abre as definições do Worker `staer-edge-worker` e co
 
 O Worker também aceita nomes legados (`SUPABASE_SERVICE_ROLE_KEY` e `SUPABASE_ANON_KEY`), mas recomenda-se usar os nomes atuais. A chave secreta deve ser configurada como secret, não como variável pública.
 
-## 3. Configurar GitHub Actions
+## 3. Configurar Cloudflare Workers Builds
+
+Se ligares o repositório diretamente ao Cloudflare Workers Builds, configura:
+
+- **Root directory:** raiz do repositório.
+- **Build command:** `npm run build`.
+- **Deploy command:** `npm run deploy`.
+
+O comando `npx wrangler deploy` executado na raiz não encontra a configuração do Worker, que está em `worker/wrangler.toml`. O script `npm run deploy` já encaminha o deploy para a pasta `worker/`, onde o Wrangler encontra essa configuração e publica também os assets gerados em `web/dist`.
+
+## 4. Configurar GitHub Actions
 
 Em **Settings → Secrets and variables → Actions**, cria:
 
@@ -40,7 +50,7 @@ Em **Settings → Secrets and variables → Actions**, cria:
 
 O workflow [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) compila a aplicação e executa `wrangler deploy` em pushes para `main`/`master`, ou manualmente via `workflow_dispatch`. Os segredos do Supabase devem existir também na configuração runtime do Worker; fornecê-los ao processo de CI, por si só, não cria bindings persistentes no Worker.
 
-## 4. Publicar manualmente
+## 5. Publicar manualmente
 
 Na raiz do repositório:
 
@@ -62,7 +72,7 @@ https://<nome-do-worker>.<subdominio>.workers.dev/api/receiver
 
 O hostname de produção configurado atualmente está indicado no [README principal](../README.md).
 
-## 5. Verificar snapshots
+## 6. Verificar snapshots
 
 - Confirma que `SUPABASE_URL` e `SUPABASE_SECRET_KEY` estão configuradas no runtime do Worker.
 - Confirma que o Cron está ativo e que o endpoint do dump1090 está acessível a partir do Worker.
@@ -71,7 +81,7 @@ O hostname de produção configurado atualmente está indicado no [README princi
 
 Se a integração Supabase não estiver configurada, o Worker pode continuar a servir a SPA e outras rotas, mas não consegue gravar o histórico na cloud. A falha de uma fonte externa pode deixar intervalos sem snapshots; o código atual não promete retries duráveis nem preenchimento retroativo.
 
-## 6. Android
+## 7. Android
 
 O APK é uma WebView Capacitor da aplicação React, não um cliente React Native separado. O cliente nativo aponta para o Worker publicado por omissão. O workflow [.github/workflows/build-android-apk.yml](../.github/workflows/build-android-apk.yml) produz o artefacto `STAER-Radar-Android-APK`; a compilação local e os requisitos constam no [README](../README.md).
 
