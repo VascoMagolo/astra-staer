@@ -150,7 +150,7 @@ export default {
         );
 
         // Mantém fallback stale em Cache API (para nunca devolver 0 aviões se adsb.fi/adsb.lol falharem num poll)
-        const compactAdsbList = (rawList: any[], maxItems: number) => {
+        const compactAdsbList = (rawList: any[], maxItems: number, srcTag: string = 'adsb_lol') => {
           const out: any[] = [];
           for (const ac of rawList) {
             if (!ac || !ac.hex || typeof ac.lat !== 'number' || typeof ac.lon !== 'number') continue;
@@ -184,7 +184,8 @@ export default {
               wd: typeof ac.wd === 'number' ? ac.wd : null,
               ws: typeof ac.ws === 'number' ? ac.ws : null,
               oat: typeof ac.oat === 'number' ? ac.oat : null,
-              mach: typeof ac.mach === 'number' ? ac.mach : null
+              mach: typeof ac.mach === 'number' ? ac.mach : null,
+              src: srcTag
             });
             if (out.length >= maxItems) break;
           }
@@ -195,25 +196,27 @@ export default {
 
         const fetchRegionalAdsb = async (): Promise<{ list: any[]; tag: string } | null> => {
           if (scope === 'dee') return null;
-          const staleReq = new Request(`https://cache.staer.local/reg-stale-v1/${snapLat}/${snapLon}/${reqDist}`);
-          const freshReq = new Request(`https://cache.staer.local/reg-fresh-v1/${snapLat}/${snapLon}/${reqDist}`);
+          const staleReq = new Request(`https://cache.staer.local/reg-stale-v2/${snapLat}/${snapLon}/${reqDist}`);
+          const freshReq = new Request(`https://cache.staer.local/reg-fresh-v2/${snapLat}/${snapLon}/${reqDist}`);
           const freshHit = await cache.match(freshReq);
           if (freshHit) {
             return (await freshHit.json()) as { list: any[]; tag: string };
           }
 
           let list: any[] | null = null;
-          let tag = 'adsb_fi';
+          let tag = 'adsb_lol';
 
+          // adsb.lol primeiro (adsb.fi devolve 403 a partir da edge Cloudflare)
           try {
             const res = await fetchWithTimeout(
-              `https://opendata.adsb.fi/api/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
-              2800
+              `https://api.adsb.lol/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
+              2600
             );
             if (res.ok) {
               const j: any = await res.json();
-              if (j && Array.isArray(j.aircraft)) {
-                list = compactAdsbList(j.aircraft, 450);
+              if (j && Array.isArray(j.ac) && j.ac.length > 0) {
+                list = compactAdsbList(j.ac, 450, 'adsb_lol');
+                tag = 'adsb_lol';
               }
             }
           } catch {}
@@ -221,14 +224,14 @@ export default {
           if (!list) {
             try {
               const res = await fetchWithTimeout(
-                `https://api.adsb.lol/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
-                3000
+                `https://opendata.adsb.fi/api/v2/lat/${snapLat}/lon/${snapLon}/dist/${reqDist}`,
+                1800
               );
               if (res.ok) {
                 const j: any = await res.json();
-                if (j && Array.isArray(j.ac)) {
-                  list = compactAdsbList(j.ac, 450);
-                  tag = 'adsb_lol';
+                if (j && Array.isArray(j.aircraft) && j.aircraft.length > 0) {
+                  list = compactAdsbList(j.aircraft, 450, 'adsb_fi');
+                  tag = 'adsb_fi';
                 }
               }
             } catch {}
@@ -241,11 +244,11 @@ export default {
               Promise.all([
                 cache.put(
                   freshReq,
-                  new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=5' } })
+                  new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=8' } })
                 ),
                 cache.put(
                   staleReq,
-                  new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=120' } })
+                  new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=600' } })
                 )
               ])
             );
@@ -256,6 +259,23 @@ export default {
           if (staleHit) {
             return (await staleHit.json()) as { list: any[]; tag: string };
           }
+
+          // Fallback regional: reutiliza o bundle global quente filtrando pelo raio pedido
+          try {
+            const globalStale = await cache.match(new Request('https://cache.staer.local/global-hub-bundle-v7-stale'));
+            if (globalStale) {
+              const parsed: any = await globalStale.json();
+              const maxKm = reqDist * 1.852;
+              const allGlobal = Object.values(parsed?.byHub || {}).flat() as any[];
+              const nearby = allGlobal.filter(
+                (ac) => ac && typeof ac.lat === 'number' && typeof ac.lon === 'number' &&
+                  haversineKm(snapLat, snapLon, ac.lat, ac.lon) <= maxKm
+              );
+              if (nearby.length > 0) {
+                return { list: nearby.slice(0, 450), tag: 'adsb_lol' };
+              }
+            }
+          } catch {}
           return null;
         };
 
@@ -278,7 +298,7 @@ export default {
             : 'https://opensky-network.org/api/states/all';
 
           try {
-            const res = await fetchWithTimeout(targetUrl, 3800);
+            const res = await fetchWithTimeout(targetUrl, 1800);
             if (res.ok) {
               const j: any = await res.json();
               const states = Array.isArray(j?.states) ? j.states : [];
@@ -384,7 +404,7 @@ export default {
               if (res.ok) {
                 const j: any = await res.json();
                 if (j && Array.isArray(j.ac) && j.ac.length > 0) {
-                  nextByHub[h.id] = compactAdsbList(j.ac, h.max);
+                  nextByHub[h.id] = compactAdsbList(j.ac, h.max, 'adsb_lol');
                   return;
                 }
               }
@@ -398,7 +418,7 @@ export default {
               if (res2.ok) {
                 const j2: any = await res2.json();
                 if (j2 && Array.isArray(j2.aircraft) && j2.aircraft.length > 0) {
-                  nextByHub[h.id] = compactAdsbList(j2.aircraft, h.max);
+                  nextByHub[h.id] = compactAdsbList(j2.aircraft, h.max, 'adsb_fi');
                 }
               }
             } catch {}
@@ -503,7 +523,7 @@ export default {
               wind_speed_kt: typeof ac.ws === 'number' ? ac.ws : null,
               oat_c: typeof ac.oat === 'number' ? ac.oat : null,
               mach: typeof ac.mach === 'number' ? ac.mach : null,
-              source: 'adsb_fi'
+              source: ac.src || 'adsb_lol'
             });
           }
         }

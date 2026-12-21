@@ -352,14 +352,16 @@ export default function ThreeRadarScope({ aircraft, selectedHex, theme, onSelect
         style={{
           position: 'absolute',
           top: 14,
-          left: 14,
+          left: selectedHex ? 392 : 14,
+          maxWidth: selectedHex ? 'calc(100% - 406px)' : 'calc(100% - 28px)',
           backgroundColor: theme === 'light' ? 'rgba(255,255,255,0.9)' : 'rgba(24,25,28,0.9)',
           color: theme === 'light' ? '#202124' : '#f1f3f4',
           border: `1px solid ${theme === 'light' ? '#dadce0' : '#2e3036'}`,
           borderRadius: 8,
           padding: '8px 12px',
           fontSize: '0.76rem',
-          pointerEvents: 'none'
+          pointerEvents: 'none',
+          display: selectedHex && typeof window !== 'undefined' && window.innerWidth < 768 ? 'none' : 'block'
         }}
       >
         <strong>Torre Radar 3D (ENU · DEE/ISEP)</strong> · Clique num avião 3D para inspecionar · Arraste para orbitar

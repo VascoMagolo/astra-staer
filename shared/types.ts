@@ -112,7 +112,7 @@ export interface AircraftTelemetry {
   model?: string | null;
   operator?: string | null;
   origin_country?: string | null;
-  source?: 'rx_dee' | 'adsb_fi' | 'opensky' | string;
+  source?: 'rx_dee' | 'adsb_lol' | 'adsb_fi' | 'opensky' | string;
   wind_dir?: number | null;
   wind_speed_kt?: number | null;
   oat_c?: number | null;

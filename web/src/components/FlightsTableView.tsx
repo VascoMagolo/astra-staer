@@ -295,7 +295,13 @@ export default function FlightsTableView({ aircraft, selectedHex, theme, onSelec
                           color: ac.source === 'rx_dee' ? theme.success : theme.textSecondary
                         }}
                       >
-                        {ac.source === 'rx_dee' ? 'DEE 1090' : ac.source === 'adsb_fi' ? 'ADSB.fi' : 'OpenSky'}
+                        {ac.source === 'rx_dee'
+                          ? 'DEE 1090'
+                          : ac.source === 'adsb_lol'
+                            ? 'ADSB.lol'
+                            : ac.source === 'adsb_fi'
+                              ? 'ADSB.fi'
+                              : 'OpenSky'}
                       </span>
                     </td>
                   </tr>

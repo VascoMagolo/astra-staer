@@ -398,7 +398,7 @@ export default function CockpitPfdOverlay({
             <div className="cockpit-levers">
               {Array.from({ length: engineCount }, (_, index) => (
                 <div className="cockpit-throttle" key={index}>
-                  <i style={{ transform: `translateY(${Math.round((100 - n1Estimate) * 0.24)}px)` }} />
+                  <i style={{ transform: `translateY(${Math.round((100 - n1Estimate) * 0.14)}px)` }} />
                   <span>ENG {index + 1}</span>
                 </div>
               ))}
@@ -421,7 +421,7 @@ export default function CockpitPfdOverlay({
               <span>POS {latitude} {longitude}</span>
             </div>
             <div className="cockpit-keypad">
-              {['DIR', 'FPLN', 'PROG', 'PERF', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map((key) => (
+              {['DIR', 'FPLN', 'PROG', 'PERF', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((key) => (
                 <i key={key}>{key}</i>
               ))}
             </div>

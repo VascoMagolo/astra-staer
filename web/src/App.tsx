@@ -1295,7 +1295,12 @@ export default function App(): JSX.Element {
                     }}
                   >
                     <strong style={{ color: theme.textPrimary }}>
-                      {(totalGlobal && totalGlobal > filteredAircraft.length ? totalGlobal : filteredAircraft.length).toLocaleString()}
+                      {(replayFrames
+                        ? filteredAircraft.length
+                        : totalGlobal && totalGlobal > filteredAircraft.length
+                          ? totalGlobal
+                          : filteredAircraft.length
+                      ).toLocaleString()}
                     </strong>{' '}
                     voos ({visibleCount} no ecrã)
                   </span>
@@ -1568,6 +1573,8 @@ export default function App(): JSX.Element {
                   >
                     <button
                       onClick={() => setReplayPlaying((p) => !p)}
+                      aria-label={replayPlaying ? 'Pausar replay' : 'Reproduzir replay'}
+                      title={replayPlaying ? 'Pausar replay' : 'Reproduzir replay'}
                       style={{
                         width: 34,
                         height: 34,

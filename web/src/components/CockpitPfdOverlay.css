@@ -793,9 +793,9 @@
 }
 
 .cockpit-view-mobile .cockpit-overhead {
-  top: 68px;
-  width: calc(100% - 28px);
-  padding: 5px 6px 7px;
+  top: 122px;
+  width: calc(100% - 20px);
+  padding: 4px 5px 5px;
 }
 
 .cockpit-view-mobile .cockpit-overhead-grid {
@@ -820,7 +820,7 @@
 }
 
 .cockpit-view-mobile .cockpit-deck {
-  max-height: 66%;
+  max-height: 58%;
   padding: 5px 5px calc(5px + env(safe-area-inset-bottom, 0px));
 }
 
@@ -1031,8 +1031,22 @@
   top: 9px;
 }
 
+.cockpit-view-mobile .cockpit-throttle {
+  gap: 2px;
+  overflow: hidden;
+}
+
 .cockpit-view-mobile .cockpit-throttle i {
-  height: 25px;
+  height: 18px;
+}
+
+.cockpit-view-mobile .cockpit-throttle span {
+  position: relative;
+  z-index: 2;
+  background: rgba(11, 16, 22, 0.92);
+  padding: 0 2px;
+  border-radius: 2px;
+  font-size: 6px;
 }
 
 .cockpit-view-mobile .cockpit-data-note {
