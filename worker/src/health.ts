@@ -25,12 +25,32 @@ export async function handleHealthCheck(env: HealthEnv, corsHeaders: Record<stri
     env.SUPABASE_SECRET_KEY ||
     env.SUPABASE_SERVICE_ROLE_KEY;
 
-  const [adsbCheck, dumpCheck, supabaseCheck] = await Promise.all([
+  const [adsbCheck, adsbLolCheck, dumpCheck, supabaseCheck] = await Promise.all([
     (async () => {
       const t0 = Date.now();
       try {
         const res = await fetchWithTimeout(
           `https://opendata.adsb.fi/api/v2/lat/${stationLat}/lon/${stationLon}/dist/50`,
+          2200
+        );
+        return {
+          status: res.ok ? 'ok' : 'degraded',
+          http_status: res.status,
+          latency_ms: Date.now() - t0
+        };
+      } catch (err: any) {
+        return {
+          status: 'unreachable',
+          error: err?.name === 'AbortError' ? 'timeout' : String(err?.message || 'error'),
+          latency_ms: Date.now() - t0
+        };
+      }
+    })(),
+    (async () => {
+      const t0 = Date.now();
+      try {
+        const res = await fetchWithTimeout(
+          `https://api.adsb.lol/v2/lat/${stationLat}/lon/${stationLon}/dist/50`,
           2200
         );
         return {
@@ -96,7 +116,8 @@ export async function handleHealthCheck(env: HealthEnv, corsHeaders: Record<stri
     })()
   ]);
 
-  const overallOk = adsbCheck.status === 'ok' || dumpCheck.status === 'ok';
+  const overallOk =
+    adsbLolCheck.status === 'ok' || adsbCheck.status === 'ok' || dumpCheck.status === 'ok';
 
   return new Response(
     JSON.stringify({
@@ -111,6 +132,7 @@ export async function handleHealthCheck(env: HealthEnv, corsHeaders: Record<stri
         altitude_m: Number(env.STATION_ALT_M)
       },
       sources: {
+        adsb_lol: adsbLolCheck,
         adsb_fi: adsbCheck,
         dump1090_dee: dumpCheck,
         supabase: supabaseCheck

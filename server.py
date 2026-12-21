@@ -7,6 +7,7 @@ import math
 import sqlite3
 import asyncio
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Dict, Any, List
@@ -198,6 +199,70 @@ async def sync_to_supabase(records: List[Dict[str, Any]], now_utc: str):
                 await client.post(f"{SUPABASE_URL}/rest/v1/aircraft", headers=headers, json=aircraft_rows)
     except Exception:
         pass
+
+@app.get("/api/health")
+async def get_health():
+    """Diagnóstico rápido das fontes de telemetria e da base de dados SQLite local."""
+    started = time.perf_counter()
+
+    async def probe(url: str, timeout_s: float = 2.0) -> Dict[str, Any]:
+        t0 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=timeout_s, headers={"User-Agent": CONTACT_UA}) as client:
+                res = await client.get(url)
+            return {
+                "status": "ok" if res.is_success else "degraded",
+                "http_status": res.status_code,
+                "latency_ms": round((time.perf_counter() - t0) * 1000),
+            }
+        except Exception as exc:
+            return {
+                "status": "unreachable",
+                "error": str(exc),
+                "latency_ms": round((time.perf_counter() - t0) * 1000),
+            }
+
+    adsb_lol, adsb_fi, dump_dee = await asyncio.gather(
+        probe(f"https://api.adsb.lol/v2/lat/{STATION_LAT}/lon/{STATION_LON}/dist/50"),
+        probe(f"https://opendata.adsb.fi/api/v2/lat/{STATION_LAT}/lon/{STATION_LON}/dist/50"),
+        probe(DUMP1090_URL, 1.5),
+    )
+
+    sqlite_status: Dict[str, Any] = {"status": "ok", "path": str(DB_PATH)}
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute("SELECT 1").fetchone()
+        conn.close()
+    except Exception as exc:
+        sqlite_status = {"status": "error", "error": str(exc)}
+
+    overall_ok = (
+        adsb_lol["status"] == "ok"
+        or adsb_fi["status"] == "ok"
+        or dump_dee["status"] == "ok"
+    )
+    return JSONResponse(
+        status_code=200 if overall_ok else 503,
+        headers={"Cache-Control": "no-store"},
+        content={
+            "status": "healthy" if overall_ok else "degraded",
+            "service": "staer-fastapi-local",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "total_check_ms": round((time.perf_counter() - started) * 1000),
+            "station": {
+                "id": "rx_dee",
+                "lat": STATION_LAT,
+                "lon": STATION_LON,
+                "altitude_m": STATION_ALT_M,
+            },
+            "sources": {
+                "adsb_lol": adsb_lol,
+                "adsb_fi": adsb_fi,
+                "dump1090_dee": dump_dee,
+                "sqlite": sqlite_status,
+            },
+        },
+    )
 
 @app.get("/api/receiver")
 def get_receiver_station():

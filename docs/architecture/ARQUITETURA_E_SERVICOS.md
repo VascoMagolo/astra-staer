@@ -29,10 +29,10 @@ Browser ── /api via Vite ─► FastAPI local ─► SQLite e fontes externa
 | Radar local 3D | Three.js | Tráfego próximo da estação, altitude e interpolação dos alvos |
 | Simulação 3D | MapLibre GL + camada custom Three.js | Mapa/terreno, modelo de aeronave, câmaras e tráfego próximo |
 | `shared/` | TypeScript | Tipos, cliente HTTP e cálculos partilhados |
-| `worker/` | Cloudflare Workers | API de produção, cache de borda, assets e gravação agendada |
+| `worker/` | Cloudflare Workers (`index.ts`, `geo.ts`, `health.ts`) | API de produção, cache de borda, headers de segurança, assets e gravação agendada |
 | Supabase | PostgreSQL + migrações SQL | Snapshots e tabelas de telemetria/metadados |
-| `server.py` | FastAPI + SQLite | Execução local e API compatível com o cliente web |
-| `web/android/` | Capacitor + projeto Android | Empacota a aplicação web para Android |
+| `server.py` | FastAPI + SQLite | Execução local e API compatível com o cliente web (inclui `/api/health`) |
+| `web/android/` | Capacitor (`appId: pt.isep.staer.radar`) | Empacota a aplicação web para Android |
 
 O projeto não usa Cloudflare Pages, D1, R2, Redis ou TimescaleDB na implementação descrita aqui. O Worker serve os assets estáticos e o Supabase substitui o armazenamento de snapshots em R2.
 
@@ -64,11 +64,11 @@ MapLibre GL apresenta cartografia satélite ou estilo urbano com edifícios 3D e
 
 ## API HTTP
 
-Os endpoints são servidos pelo Worker e pela API local. O contrato efetivo deve ser confirmado em [shared/api.ts](../../shared/api.ts), [worker/src/index.ts](../../worker/src/index.ts) e [server.py](../../server.py).
+O contrato completo (parâmetros, validações, exemplos JSON e paridade entre Worker e FastAPI) encontra-se em [docs/API.md](../API.md). O código-fonte de referência está em [shared/api.ts](../../shared/api.ts), [worker/src/index.ts](../../worker/src/index.ts), [worker/src/health.ts](../../worker/src/health.ts) e [server.py](../../server.py).
 
 | Método e rota | Uso |
 | --- | --- |
-| `GET /api/health` | Diagnóstico dos serviços/fontes |
+| `GET /api/health` | Diagnóstico dos serviços/fontes (Worker e FastAPI local) |
 | `GET /api/receiver` | Coordenadas e metadados da estação |
 | `GET /api/live-traffic` | Telemetria; parâmetros incluem `scope`, centro/distância, limites do viewport, zoom, `min_alt`, `max_alt`, `operator` e `min_rssi` |
 | `GET /api/aircraft/:hex` | Metadados, fotografia, rota e trilho; `callsign` opcional |
@@ -90,6 +90,18 @@ Na execução local, `server.py` usa SQLite. A API também oferece `/api/snapsho
 - Os ícones/ tooltips Leaflet são regenerados apenas quando mudam os dados visuais que os compõem.
 - O Worker usa cache de borda para reduzir pedidos e trabalho repetido a fontes externas.
 - O mapa usa tiles/terreno externos; disponibilidade e latência desses fornecedores podem afetar a experiência visual mesmo quando a API de tráfego está operacional.
+
+## Segurança
+
+O Cloudflare Worker adiciona às respostas de assets estáticos os headers:
+
+- `X-Content-Type-Options: nosniff`
+- `X-Frame-Options: DENY`
+- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Permissions-Policy: camera=(), microphone=(), geolocation=(self)`
+- `Content-Security-Policy` restritiva a `'self'` para scripts/base/objects com exceções controladas para WebWorkers `blob:`, Google Fonts e tiles/imagens externas.
+
+As tabelas da migração [20261124_init_staer.sql](../../supabase/migrations/20261124_init_staer.sql) ativam Row Level Security (RLS). Recomendações adicionais (rate limiting, `allowMixedContent` no Capacitor e limpeza de `worker/.wrangler/`) constam em [AUDITORIA_E_MELHORIAS.md](../AUDITORIA_E_MELHORIAS.md).
 
 ## Executar localmente
 

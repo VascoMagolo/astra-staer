@@ -29,7 +29,9 @@ yarn-error.log*
 dist/
 build/
 web/dist/
-mobile/android/app/build/
+web/android/app/build/
+.wrangler/
+worker/.wrangler/
 .expo/
 *.apk
 *.aab

@@ -5,8 +5,11 @@ Plataforma web e Android para visualizar telemetria ADS-B/Modo S, explorar tráf
 - **Aplicação e API em produção:** <https://astra-staer.vascomagolo.workers.dev/>
 - **Healthcheck:** <https://astra-staer.vascomagolo.workers.dev/api/health>
 - **Guia da documentação:** [docs/README.md](docs/README.md)
+- **Referência da API REST:** [docs/API.md](docs/API.md)
 - **Arquitetura:** [docs/architecture/ARQUITETURA_E_SERVICOS.md](docs/architecture/ARQUITETURA_E_SERVICOS.md)
 - **Alojamento:** [docs/DEPLOYMENT_SUPABASE_CLOUDFLARE.md](docs/DEPLOYMENT_SUPABASE_CLOUDFLARE.md)
+- **Auditoria e plano de melhorias:** [docs/AUDITORIA_E_MELHORIAS.md](docs/AUDITORIA_E_MELHORIAS.md)
+- **Relatório técnico:** [PDF (`docs/astra_staer.pdf`)](docs/astra_staer.pdf) · [LaTeX (`docs/relatorio_staer.tex`)](docs/relatorio_staer.tex)
 
 ## Funcionalidades
 
@@ -90,7 +93,9 @@ O APK de depuração é criado em `web/android/app/build/outputs/apk/debug/app-d
 
 ## Alojamento
 
-O workflow de publicação compila a SPA e implementa Worker, API e assets estáticos no Cloudflare. O Cron do Worker grava snapshots no Supabase a cada minuto. Os passos e segredos necessários estão no [guia de alojamento](docs/DEPLOYMENT_SUPABASE_CLOUDFLARE.md).
+> O workflow de publicação compila a SPA e implementa Worker, API e assets estáticos no Cloudflare. O Cron do Worker grava snapshots no Supabase a cada minuto (quando `SUPABASE_URL` e `SUPABASE_SECRET_KEY` estão configuradas no runtime). Os passos, segredos e a divergência conhecida entre o nome em `worker/wrangler.toml` (`staer-edge-worker`) e o hostname `astra-staer.vascomagolo.workers.dev` estão no [guia de alojamento](docs/DEPLOYMENT_SUPABASE_CLOUDFLARE.md).
+>
+> Nota sobre Docker: `Dockerfile.frontend` e `docker-compose.yml` foram atualizados para *multi-stage build* a partir de `web/` e backend FastAPI/SQLite (`docker compose up --build`).
 
 ## Limites importantes
 

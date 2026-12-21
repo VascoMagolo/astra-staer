@@ -17,8 +17,8 @@
 \usepackage{hyperref}
 \usepackage{parskip}
 
-% Procura imagens tanto em images/ (ex.: Overleaf) como em docs/screenshots/ (repositório)
-\graphicspath{{images/}{docs/screenshots/}}
+% Todas as imagens ficam reunidas em images/
+\graphicspath{{images/}}
 
 \definecolor{staerBlue}{HTML}{1A73E8}
 \definecolor{staerDark}{HTML}{0F172A}
@@ -341,7 +341,7 @@ Testes manuais & Fluxos ponta-a-ponta, vistas 2D/3D, Replay e análise RF. & Exe
 \end{tabular}
 \end{table}
 
-Em matéria de segurança e boas práticas, todas as chaves privilegiadas (Supabase e tokens Cloudflare) são mantidas exclusivamente como \textit{secrets} de ambiente no Worker/CI, nunca expostas no código cliente ou no repositório. A operação do sistema permanece sujeita à disponibilidade e limites de utilização dos fornecedores externos de telemetria, metadados e \textit{tiles} cartográficos.
+Em matéria de segurança e boas práticas, todas as chaves privilegiadas (Supabase e tokens Cloudflare) são mantidas exclusivamente como \textit{secrets} de ambiente no Worker/CI, nunca expostas no código cliente ou no repositório. O Cloudflare Worker emite cabeçalhos de segurança nas respostas estáticas (\texttt{X-Content-Type-Options: nosniff}, \texttt{X-Frame-Options: DENY}, \texttt{Referrer-Policy: strict-origin-when-cross-origin}, \texttt{Permissions-Policy} e \texttt{Content-Security-Policy}), e as funções auxiliares encontram-se modularizadas em \path{worker/src/geo.ts} e \path{worker/src/health.ts}. A operação do sistema permanece sujeita à disponibilidade e limites de utilização dos fornecedores externos de telemetria, metadados e \textit{tiles} cartográficos.
 
 \section{Conclusões e Trabalho Futuro}
 \label{sec:conclusao}
