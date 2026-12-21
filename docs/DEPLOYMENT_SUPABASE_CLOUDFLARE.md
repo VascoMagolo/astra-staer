@@ -29,7 +29,7 @@ No dashboard Cloudflare, abre as definições do Worker `astra-staer` e configur
 | `SUPABASE_SECRET_KEY` | Secret | Escrita agendada e acesso de servidor |
 | `SUPABASE_PUBLISHABLE_KEY` | Variable | Fallback de leitura do endpoint de snapshots; não substitui a chave secreta para escrita |
 
-O Worker também aceita nomes legados (`SUPABASE_SERVICE_ROLE_KEY` e `SUPABASE_ANON_KEY`), mas recomenda-se usar os nomes atuais. A chave secreta deve ser configurada como secret, não como variável pública.
+O Worker também aceita nomes legados (`SUPABASE_SERVICE_ROLE_KEY` e `SUPABASE_ANON_KEY`), mas recomenda-se usar os nomes atuais. O [worker/wrangler.toml](../worker/wrangler.toml) define `keep_vars = true` para preservar variáveis adicionadas no dashboard entre deploys; ainda assim, configurar `SUPABASE_URL`, `SUPABASE_SECRET_KEY` e `SUPABASE_PUBLISHABLE_KEY` como **Secret** garante que nenhum deploy automático as sobrescreve.
 
 ## 3. Configurar Cloudflare Workers Builds
 
