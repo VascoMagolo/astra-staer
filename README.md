@@ -93,7 +93,7 @@ O APK de depuração é criado em `web/android/app/build/outputs/apk/debug/app-d
 
 ## Alojamento
 
-> O workflow de publicação compila a SPA e implementa Worker, API e assets estáticos no Cloudflare. O Cron do Worker grava snapshots no Supabase a cada minuto (quando `SUPABASE_URL` e `SUPABASE_SECRET_KEY` estão configuradas no runtime). Os passos, segredos e a divergência conhecida entre o nome em `worker/wrangler.toml` (`staer-edge-worker`) e o hostname `astra-staer.vascomagolo.workers.dev` estão no [guia de alojamento](docs/DEPLOYMENT_SUPABASE_CLOUDFLARE.md).
+> O workflow de publicação compila a SPA e implementa o Worker `astra-staer`, a API e os assets estáticos no Cloudflare. O Cron do Worker grava snapshots no Supabase a cada minuto (quando `SUPABASE_URL` e `SUPABASE_SECRET_KEY` estão configuradas no runtime). Os passos e segredos necessários estão no [guia de alojamento](docs/DEPLOYMENT_SUPABASE_CLOUDFLARE.md).
 >
 > Nota sobre Docker: `Dockerfile.frontend` e `docker-compose.yml` foram atualizados para *multi-stage build* a partir de `web/` e backend FastAPI/SQLite (`docker compose up --build`).
 

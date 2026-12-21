@@ -19,11 +19,9 @@ A migração cria tabelas para `aircraft`, `positions`, `routes_cache`, `aircraf
 
 ## 2. Configurar o Worker
 
-O nome, entry point, assets SPA, URL do dump1090, coordenadas da estação e Cron estão declarados em [worker/wrangler.toml](../worker/wrangler.toml) (`name = "staer-edge-worker"`). O Cron está configurado para cada minuto.
+O nome, entry point, assets SPA, URL do dump1090, coordenadas da estação e Cron estão declarados em [worker/wrangler.toml](../worker/wrangler.toml) (`name = "astra-staer"`). O Cron está configurado para cada minuto.
 
-> **Atenção ao nome do Worker:** o hostname público atualmente ativo é `https://astra-staer.vascomagolo.workers.dev/`, enquanto `worker/wrangler.toml` define `name = "staer-edge-worker"`. Garante que os segredos do Supabase são aplicados ao Worker que efetivamente serve o tráfego de produção (e considera alinhar `name` no `wrangler.toml` com `astra-staer` ou usar `--name astra-staer` no deploy manual).
-
-No dashboard Cloudflare, abre as definições do Worker de produção e configura como **runtime secrets/variables**:
+No dashboard Cloudflare, abre as definições do Worker `astra-staer` e configura como **runtime secrets/variables**:
 
 | Nome | Tipo | Obrigatório para |
 | --- | --- | --- |
