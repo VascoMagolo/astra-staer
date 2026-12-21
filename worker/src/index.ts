@@ -259,11 +259,85 @@ export default {
           return null;
         };
 
+        // A2. OpenSky Global / Viewport (cobertura mundial contínua além dos hubs adsb.lol)
+        const fetchOpenSky = async (): Promise<any[]> => {
+          if (scope !== 'global') return [];
+          const osKey = useOpenSkyBbox
+            ? `os-bbox-v1-${lamin}-${lomin}-${lamax}-${lomax}`
+            : 'os-global-v1';
+          const osFreshReq = new Request(`https://cache.staer.local/${osKey}`);
+          const osStaleReq = new Request(`https://cache.staer.local/${osKey}-stale`);
+          const freshHit = await cache.match(osFreshReq);
+          if (freshHit) {
+            const parsed: any = await freshHit.json();
+            return Array.isArray(parsed?.list) ? parsed.list : [];
+          }
+
+          const targetUrl = useOpenSkyBbox
+            ? `https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`
+            : 'https://opensky-network.org/api/states/all';
+
+          try {
+            const res = await fetchWithTimeout(targetUrl, 3800);
+            if (res.ok) {
+              const j: any = await res.json();
+              const states = Array.isArray(j?.states) ? j.states : [];
+              const maxKeep = useOpenSkyBbox ? 900 : 1800;
+              const step = Math.max(1, Math.ceil(states.length / maxKeep));
+              const list: any[] = [];
+              for (let i = 0; i < states.length && list.length < maxKeep; i += step) {
+                const s = states[i];
+                if (!Array.isArray(s) || !s[0] || typeof s[5] !== 'number' || typeof s[6] !== 'number') continue;
+                const onGround = Boolean(s[8]);
+                const rawAltM = typeof s[7] === 'number' ? s[7] : (typeof s[13] === 'number' ? s[13] : null);
+                const altFt = onGround ? 0 : (rawAltM !== null ? Math.round(rawAltM * 3.28084) : null);
+                const speedKt = typeof s[9] === 'number' ? Math.round(s[9] * 1.94384) : null;
+                list.push({
+                  hex: String(s[0]).trim().toLowerCase(),
+                  callsign: s[1] ? String(s[1]).trim() || null : null,
+                  lat: Math.round(s[6] * 10000) / 10000,
+                  lon: Math.round(s[5] * 10000) / 10000,
+                  altitude: sanitizeAltFt(altFt, speedKt),
+                  speed: speedKt,
+                  track: typeof s[10] === 'number' ? Math.round(s[10] * 10) / 10 : null,
+                  vert_rate: typeof s[11] === 'number' ? Math.round(s[11] * 196.8504) : null,
+                  squawk: s[14] ? String(s[14]).trim() : null,
+                  rssi: -30.0,
+                  source: 'opensky'
+                });
+              }
+              if (list.length > 0) {
+                const body = JSON.stringify({ list });
+                ctx.waitUntil(
+                  Promise.all([
+                    cache.put(
+                      osFreshReq,
+                      new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=45' } })
+                    ),
+                    cache.put(
+                      osStaleReq,
+                      new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=900' } })
+                    )
+                  ])
+                );
+                return list;
+              }
+            }
+          } catch {}
+
+          const staleHit = await cache.match(osStaleReq);
+          if (staleHit) {
+            const parsed: any = await staleHit.json();
+            return Array.isArray(parsed?.list) ? parsed.list : [];
+          }
+          return [];
+        };
+
         // Bundle único compacto de hubs globais (~110 KB, 1 read em cache -> <1.5ms CPU no Worker gratuito)
         const fetchGlobalHubs = async () => {
           if (scope !== 'global') return [];
-          const bundleFreshReq = new Request(`https://cache.staer.local/global-hub-bundle-v6`);
-          const bundleStaleReq = new Request(`https://cache.staer.local/global-hub-bundle-v6-stale`);
+          const bundleFreshReq = new Request(`https://cache.staer.local/global-hub-bundle-v7`);
+          const bundleStaleReq = new Request(`https://cache.staer.local/global-hub-bundle-v7-stale`);
           const freshHit = await cache.match(bundleFreshReq);
           if (freshHit) {
             const parsed: any = await freshHit.json();
@@ -331,20 +405,22 @@ export default {
           };
 
           const nextByHub: Record<string, any[]> = { ...prevByHub };
-          // No arranque frio carrega os 13 hubs em 3 levas suaves; depois roda 2 hubs por ciclo (<2.5ms CPU)
-          const hasWarmBase = Object.keys(prevByHub).length >= 11;
-          const nextCursor = hasWarmBase ? (prevCursor + 2) % hubs.length : 0;
+          // Evita rajadas 429 em api.adsb.lol: preenche no máximo 2 hubs por ciclo priorizando os em falta (Europa/Atlântico primeiro)
+          const missingHubs = hubs.filter((h) => !Array.isArray(nextByHub[h.id]) || nextByHub[h.id].length === 0);
+          const toFetch =
+            missingHubs.length > 0
+              ? missingHubs.slice(0, 2)
+              : [hubs[prevCursor % hubs.length], hubs[(prevCursor + 1) % hubs.length]];
+          const nextCursor = missingHubs.length > 0 ? prevCursor : (prevCursor + 2) % hubs.length;
 
-          if (hasWarmBase) {
-            await Promise.all([
-              fetchSingleHub(hubs[prevCursor % hubs.length]),
-              fetchSingleHub(hubs[(prevCursor + 1) % hubs.length])
-            ]);
-          } else {
-            await Promise.all(hubs.slice(0, 4).map(fetchSingleHub));
-            await Promise.all(hubs.slice(4, 9).map(fetchSingleHub));
-            await Promise.all(hubs.slice(9).map(fetchSingleHub));
+          if (toFetch[0]) await fetchSingleHub(toFetch[0]);
+          if (toFetch[1]) {
+            await new Promise((resolve) => setTimeout(resolve, 180));
+            await fetchSingleHub(toFetch[1]);
           }
+
+          const remainingMissing = hubs.filter((h) => !Array.isArray(nextByHub[h.id]) || nextByHub[h.id].length === 0).length;
+          const freshTtl = remainingMissing > 0 ? 6 : 40;
 
           const list = Object.values(nextByHub).flat();
           if (list.length > 0) {
@@ -354,11 +430,11 @@ export default {
               Promise.all([
                 cache.put(
                   bundleFreshReq,
-                  new Response(freshBody, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=40' } })
+                  new Response(freshBody, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${freshTtl}` } })
                 ),
                 cache.put(
                   bundleStaleReq,
-                  new Response(staleBody, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=900' } })
+                  new Response(staleBody, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=1800' } })
                 )
               ])
             );
@@ -366,14 +442,24 @@ export default {
           return list;
         };
 
-        const [deeData, regionalRes, globalHubList] = await Promise.all([
+        const [deeData, regionalRes, globalHubList, openSkyList] = await Promise.all([
           fetchDee,
           fetchRegionalAdsb(),
-          fetchGlobalHubs()
+          fetchGlobalHubs(),
+          fetchOpenSky()
         ]);
 
         const merged = new Map<string, any>();
         const activeSources: string[] = [];
+
+        // A. OpenSky Global (base mundial contínua: Europa, Atlântico, Ásia, Américas, África)
+        if (openSkyList.length > 0) {
+          activeSources.push('opensky');
+          for (const ac of openSkyList) {
+            if (!ac?.hex || typeof ac.lat !== 'number' || typeof ac.lon !== 'number') continue;
+            merged.set(ac.hex, ac);
+          }
+        }
 
         // B. adsb.fi / adsb.lol Regional & Hubs Globais já compactados
         const combinedAdsb = [
