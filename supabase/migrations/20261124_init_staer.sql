@@ -142,3 +142,29 @@ CREATE POLICY "Escrita de serviço de rotas" ON public.routes_cache FOR ALL TO s
 CREATE POLICY "Escrita de serviço de fotografias" ON public.aircraft_media FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY "Escrita de serviço da estação" ON public.receiver_station FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY "Escrita de serviço de snapshots" ON public.snapshots FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+-- ----------------------------------------------------------------------------
+-- 8. PERMISSÕES EXPLÍCITAS DE TABELA (GRANTS)
+-- Necessário em projetos Supabase recentes (onde anon/service_role não recebem grants automáticos)
+-- ----------------------------------------------------------------------------
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+
+GRANT SELECT ON TABLE
+    public.aircraft,
+    public.positions,
+    public.routes_cache,
+    public.aircraft_media,
+    public.receiver_station,
+    public.snapshots
+TO anon, authenticated;
+
+GRANT ALL PRIVILEGES ON TABLE
+    public.aircraft,
+    public.positions,
+    public.routes_cache,
+    public.aircraft_media,
+    public.receiver_station,
+    public.snapshots
+TO service_role;
+
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
