@@ -266,7 +266,7 @@ export default function FlightsTableView({ aircraft, selectedHex, theme, onSelec
                         </span>
                       )}
                       <span style={{ color: ac.model ? theme.textPrimary : theme.textMuted }}>
-                        {ac.model || (ac.type_code ? 'Ver modelo completo' : 'Clique para identificar')}
+                        {ac.model || (ac.type_code ? '—' : 'Sem modelo')}
                       </span>
                     </td>
                     <td style={{ padding: '10px 14px', color: theme.textSecondary }}>

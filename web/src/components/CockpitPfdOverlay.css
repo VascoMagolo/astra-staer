@@ -686,8 +686,8 @@
 
 .cockpit-pedestal-heading {
   margin-bottom: 5px;
-  color: #9eabb0;
-  font-size: 6px;
+  color: #b4c1c6;
+  font-size: 7.5px;
 }
 
 .cockpit-levers {
@@ -700,8 +700,8 @@
   display: grid;
   justify-items: center;
   gap: 3px;
-  color: #aab5ba;
-  font-size: 6px;
+  color: #c2cdd2;
+  font-size: 7px;
 }
 
 .cockpit-throttle i {

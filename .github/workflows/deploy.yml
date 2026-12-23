@@ -1,10 +1,6 @@
 name: Deploy STAER to Cloudflare Worker
 
 on:
-  push:
-    branches:
-      - main
-      - master
   workflow_dispatch:
 
 jobs:

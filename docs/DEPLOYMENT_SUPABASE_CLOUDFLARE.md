@@ -48,7 +48,7 @@ Em **Settings → Secrets and variables → Actions**, cria:
 - `CLOUDFLARE_API_TOKEN`: token com permissões para publicar Workers na conta.
 - `CLOUDFLARE_ACCOUNT_ID`: identificador da conta Cloudflare.
 
-O workflow [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) compila a aplicação e executa `wrangler deploy` em pushes para `main`/`master`, ou manualmente via `workflow_dispatch`. Os segredos do Supabase devem existir também na configuração runtime do Worker; fornecê-los ao processo de CI, por si só, não cria bindings persistentes no Worker.
+O workflow [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) está configurado apenas para execução manual (`workflow_dispatch`), evitando deploys duplicados ou falhas de token em cada `push` quando a publicação automática é feita pelo Cloudflare Workers Builds ou manualmente via Wrangler. Os segredos do Supabase devem existir também na configuração runtime do Worker; fornecê-los ao processo de CI, por si só, não cria bindings persistentes no Worker.
 
 ## 5. Publicar manualmente
 

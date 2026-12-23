@@ -585,7 +585,9 @@ export default function FlightRadarMap({
         } else {
           const marker = L.marker([acLat, acLon], {
             icon: customIcon!,
-            zIndexOffset: targetZ
+            zIndexOffset: targetZ,
+            title: labelTitle || ac.hex.toUpperCase(),
+            alt: labelTitle || ac.hex.toUpperCase()
           }).addTo(map);
           marker.bindTooltip(tooltipHtml, { direction: 'top', offset: [0, -10], opacity: 0.96 });
           marker.on('click', () => onSelectRef.current(ac.hex));

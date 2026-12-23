@@ -324,7 +324,7 @@ cd android
 \section{Testes, Validação e Segurança}
 \label{sec:testes}
 
-A validação automatizada do projeto inclui testes unitários em Vitest (\path{web/src/__tests__/radioMath.test.ts}), verificação estática de tipos em TypeScript/Vite e compilação contínua do APK Android via GitHub Actions. Os 7 testes unitários validam distância nula, distância Porto--Lisboa, azimutes cardeais, distância oblíqua 3D (\textit{slant range}), FSPL a 1090~MHz, potência normalizada, conversões de unidades e continuidade de arcos ortodrómicos. A Tabela~\ref{tab:testes} delimita o alcance de cada camada de verificação.
+A validação automatizada do projeto inclui testes unitários em Vitest (\path{web/src/__tests__/radioMath.test.ts} e \path{web/src/__tests__/workerGeo.test.ts}), verificação estática de tipos em TypeScript/Vite e compilação contínua do APK Android via GitHub Actions. Os 12 testes unitários validam distância nula, distância Porto--Lisboa, azimutes cardeais, ângulo de elevação, distância oblíqua 3D (\textit{slant range}), FSPL a 1090~MHz, potência normalizada, conversões de unidades, continuidade de arcos ortodrómicos, \textit{parsing} de boletins METAR e sanitização de altitude. A Tabela~\ref{tab:testes} delimita o alcance de cada camada de verificação.
 
 \begin{table}[H]
 \centering
@@ -341,7 +341,7 @@ Testes manuais & Fluxos ponta-a-ponta, vistas 2D/3D, Replay e análise RF. & Exe
 \end{tabular}
 \end{table}
 
-Em matéria de segurança e boas práticas, todas as chaves privilegiadas (Supabase e tokens Cloudflare) são mantidas exclusivamente como \textit{secrets} de ambiente no Worker/CI, nunca expostas no código cliente ou no repositório. O Cloudflare Worker emite cabeçalhos de segurança nas respostas estáticas (\texttt{X-Content-Type-Options: nosniff}, \texttt{X-Frame-Options: DENY}, \texttt{Referrer-Policy: strict-origin-when-cross-origin}, \texttt{Permissions-Policy} e \texttt{Content-Security-Policy}), e as funções auxiliares encontram-se modularizadas em \path{worker/src/geo.ts} e \path{worker/src/health.ts}. A operação do sistema permanece sujeita à disponibilidade e limites de utilização dos fornecedores externos de telemetria, metadados e \textit{tiles} cartográficos.
+Em matéria de segurança e boas práticas, todas as chaves privilegiadas (Supabase e tokens Cloudflare) são mantidas exclusivamente como \textit{secrets} de ambiente no Worker/CI, nunca expostas no código cliente ou no repositório. A migração \path{supabase/migrations/20261124_init_staer.sql} ativa Row Level Security (RLS) e define \texttt{GRANT} explícitos para \texttt{anon}, \texttt{authenticated} e \texttt{service\_role}; no Worker (\path{worker/wrangler.toml}), \texttt{keep\_vars = true} preserva as variáveis de runtime entre publicações. O Cloudflare Worker emite cabeçalhos de segurança nas respostas estáticas (\texttt{X-Content-Type-Options: nosniff}, \texttt{X-Frame-Options: DENY}, \texttt{Referrer-Policy: strict-origin-when-cross-origin}, \texttt{Permissions-Policy} e \texttt{Content-Security-Policy}), e tanto o Worker (\path{worker/src/health.ts}) como o servidor local (\path{server.py}) expõem \texttt{GET /api/health}. Adicionalmente, \path{web/capacitor.config.ts} desativa \texttt{allowMixedContent}, e o acesso regional/global prioriza \texttt{adsb.lol} com carregamento escalonado e \textit{fallback} de cache para reduzir falhas HTTP~429/403. A operação do sistema permanece sujeita à disponibilidade e limites de utilização dos fornecedores externos de telemetria, metadados e \textit{tiles} cartográficos.
 
 \section{Conclusões e Trabalho Futuro}
 \label{sec:conclusao}
@@ -357,7 +357,7 @@ Do ponto de vista de engenharia de software, a adoção de cache de borda, \text
 \begin{itemize}
   \item \textbf{Dependência de fontes externas:} dados enriquecidos (rotas, fotografias, METAR) e \textit{tiles} de mapa dependem de serviços de terceiros sujeitos a latência, \textit{rate limits} e indisponibilidade temporária.
   \item \textbf{Natureza não calibrada da análise RF:} o RSSI em dBFS depende do ganho do recetor SDR e o tráfego de oportunidade não é uniforme em todos os azimutes, impedindo o isolamento exato da atenuação de cada edifício individual.
-  \item \textbf{Cobertura de testes automatizados:} os testes unitários atuais concentram-se na biblioteca matemática \texttt{radioMath}; fluxos de \textit{polling}, cache, importação JSON e renderização 3D são validados apenas manualmente.
+  \item \textbf{Cobertura de testes automatizados:} os 12 testes unitários atuais cobrem as bibliotecas matemáticas e de \textit{parsing} (\texttt{radioMath.ts} e \texttt{worker/src/geo.ts}); fluxos de \textit{polling}, cache, importação JSON e renderização 3D são validados manualmente e por testes em navegador.
   \item \textbf{Ausência de \textit{benchmark} formal:} embora tenham sido aplicadas otimizações de renderização e cache, não foi conduzida uma medição controlada de FPS e consumo de memória em diferentes dispositivos móveis.
 \end{itemize}
 

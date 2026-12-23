@@ -379,7 +379,7 @@ export default function RfAnalyticsView({
                       <div style={{ color: theme.textPrimary, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                         Máx: <strong>{effMax.toFixed(0)} km</strong>
                         {s.minElevDeg < 90 && (
-                          <span style={{ color: theme.textMuted, fontSize: '0.68rem' }}> · Elev mín {s.minElevDeg.toFixed(1)}°</span>
+                          <span style={{ color: theme.textMuted, fontSize: '0.68rem', whiteSpace: 'nowrap' }}> · Elev mín {s.minElevDeg.toFixed(1)}°</span>
                         )}
                       </div>
                       <div

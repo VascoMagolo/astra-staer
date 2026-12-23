@@ -252,7 +252,11 @@ export default function App(): JSX.Element {
       return filters;
     };
 
-    const mergeIntoGeoCache = (incoming: AircraftTelemetry[], currentScope: TrafficScope): AircraftTelemetry[] => {
+    const mergeIntoGeoCache = (
+      incoming: AircraftTelemetry[],
+      currentScope: TrafficScope,
+      sources?: string[]
+    ): AircraftTelemetry[] => {
       const hydrated = hydrateAircraftList(incoming);
       if (currentScope === 'dee') return hydrated;
       const now = Date.now();
@@ -261,8 +265,16 @@ export default function App(): JSX.Element {
         if (!ac || !ac.hex) continue;
         cache.set(ac.hex, { ac, ts: now });
       }
-      // Só expira entradas com > 75s se o feed atual trouxe massa saudável de dados
-      const ttlMs = incoming.length >= 10 ? 75000 : 120000;
+      // Preserva a cache global por mais tempo durante rate limits transitórios (ex.: apenas rx_dee devolvido)
+      const hasExternalFeed =
+        !Array.isArray(sources) ||
+        sources.some((s) => s !== 'rx_dee');
+      const ttlMs =
+        currentScope === 'global' && (!hasExternalFeed || incoming.length < 40)
+          ? 240000
+          : incoming.length >= 10
+            ? 75000
+            : 120000;
       for (const [hex, entry] of cache.entries()) {
         if (now - entry.ts > ttlMs) {
           cache.delete(hex);
@@ -286,7 +298,7 @@ export default function App(): JSX.Element {
         const res = await staerApi.getLiveTraffic(buildFilters(targetScope), controller.signal);
         if (!isMounted || seq !== reqSeqRef.current) return;
         const list = Array.isArray(res?.aircraft) ? res.aircraft : [];
-        const merged = mergeIntoGeoCache(list, targetScope);
+        const merged = mergeIntoGeoCache(list, targetScope, res?.sources);
         setAircraft(merged);
         // Acumula amostras rx_dee (por hex + setor azimutal) para diagrama polar histórico 24h em localStorage
         let rfUpdated = false;
