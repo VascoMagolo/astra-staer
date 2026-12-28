@@ -212,7 +212,7 @@ O ciclo operacional principal (Figuras~\ref{fig:uml-live-traffic} e \ref{fig:uml
 Os endpoints REST expostos são:
 \begin{itemize}
   \item \texttt{GET /api/receiver}: coordenadas e metadados da estação DEE/ISEP ($41{,}1785^\circ\text{N}$, $8{,}6080^\circ\text{W}$, $150\text{ m}$).
-  \item \texttt{GET /api/health}: verificação de estado das fontes (implementado no Cloudflare Worker).
+  \item \texttt{GET /api/health}: verificação de estado das fontes (\texttt{adsb\_lol}, \texttt{adsb\_fi}, \texttt{dump1090\_dee}) e da base de dados, implementado no Cloudflare Worker (\path{worker/src/health.ts}) e no servidor local (\path{server.py}).
   \item \texttt{GET /api/live-traffic}: posições, métricas RF e filtros de tráfego.
   \item \texttt{GET /api/aircraft/:hex}: detalhes enriquecidos (rota, modelo, matrícula, fotografia).
   \item \texttt{GET /api/weather-grid}, \texttt{GET /api/metar} e \texttt{GET /api/rain-radar}: dados meteorológicos.
@@ -275,11 +275,11 @@ if (!res.ok) {
 return res.json();
 \end{lstlisting}
 
-Em \path{web/src/App.tsx}, o ciclo de \textit{polling} corre a cada 6~segundos no âmbito global e a cada 2,8~segundos nos âmbitos regional e DEE. Cada pedido incrementa um contador sequencial e cancela o anterior, impedindo que respostas lentas de um \textit{viewport} antigo sobrescrevam dados mais recentes. Nos modos regional/global, um cache geográfico temporário (TTL de 75~s quando chegam $\ge 10$ aeronaves, ou 120~s em feeds menores) reduz o desaparecimento intermitente de alvos; no modo DEE, os dados do recetor são apresentados diretamente sem essa fusão.
+Em \path{web/src/App.tsx}, o ciclo de \textit{polling} corre a cada 6~segundos no âmbito global e a cada 2,8~segundos nos âmbitos regional e DEE. Cada pedido incrementa um contador sequencial e cancela o anterior, impedindo que respostas lentas de um \textit{viewport} antigo sobrescrevam dados mais recentes. Nos modos regional/global, um cache geográfico temporário (TTL de 75~s quando chegam $\ge 10$ aeronaves, 120~s em feeds menores, ou 240~s no modo global quando ocorrem \textit{rate limits} transitórios nas fontes externas) reduz o desaparecimento intermitente de alvos; no modo DEE, os dados do recetor são apresentados diretamente sem essa fusão.
 
 \subsection{Agregação no Cloudflare Worker}
 
-O módulo \path{worker/src/index.ts} responde a \texttt{/api/live-traffic} iniciando em paralelo a consulta ao \texttt{dump1090} DEE, à fonte regional (\texttt{adsb.fi}, com fallback para \texttt{adsb.lol}) e aos hubs globais. Os resultados são fundidos num \texttt{Map} indexado por código hexadecimal; quando a estação DEE também deteta um alvo já presente noutra fonte, o registo recebe a proveniência local e as métricas geodésicas calculadas com \path{worker/src/geo.ts}:
+O módulo \path{worker/src/index.ts} responde a \texttt{/api/live-traffic} iniciando em paralelo a consulta ao \texttt{dump1090} DEE, à fonte regional (\texttt{adsb.lol} como fonte prioritária, com fallback para \texttt{adsb.fi} e para o bundle global em cache) e aos hubs globais (carregados de forma escalonada para evitar limites HTTP~429). Os resultados são fundidos num \texttt{Map} indexado por código hexadecimal; quando a estação DEE também deteta um alvo já presente noutra fonte, o registo recebe a proveniência local e as métricas geodésicas calculadas com \path{worker/src/geo.ts}:
 
 \begin{lstlisting}
 distKm = Math.round(haversineKm(...) * 100) / 100;
@@ -306,7 +306,7 @@ No módulo \path{web/src/components/ReplayView.tsx}, o utilizador pode carregar 
 \section{Cockpit Simulado: Proveniência dos Dados}
 \label{sec:cockpit}
 
-O componente \path{web/src/components/CockpitPfdOverlay.tsx} sobrepõe uma cabine ilustrativa à vista 3D do mapa. Os parâmetros reais recebidos por ADS-B (velocidade de solo, rumo, altitude, taxa vertical e meteorologia quando disponível) são apresentados diretamente; valores ausentes surgem como \texttt{---} ou \texttt{N/D}. Elementos não presentes no protocolo ADS-B — como atitude vertical estimada a partir da razão de subida/descida, indicadores de motor (N1/EGT), piloto automático, combustível ou hidráulica — são estimados graficamente para completar a visualização, mantendo visíveis os indicadores \texttt{SIM}, \texttt{ATT · EST} e \texttt{N/D}. O ecrã do copiloto espelha a mesma telemetria para coerência visual.
+O componente \path{web/src/components/CockpitPfdOverlay.tsx} (com estilos responsivos em \path{web/src/components/CockpitPfdOverlay.css}) sobrepõe uma cabine ilustrativa completa à vista 3D do mapa, adaptando a disposição visual à família da aeronave (\textit{Airbus}, \textit{Boeing} ou genérica). A vista inclui moldura de para-brisas com pilares, painel superior (\textit{Overhead}), \textit{glareshield} (FCU/MCP), ecrãs principais de voo (PFD) e navegação (ND) para comandante e copiloto, ecrã central de motores/sistemas (ECAM/EICAS), instrumentos analógicos de reserva e pedestal inferior com manetes (\textit{Thrust Quadrant}), rádio/transponder e \texttt{MCDU}/\texttt{CDU}. Os parâmetros reais recebidos por ADS-B (velocidade de solo, rumo, altitude, taxa vertical e meteorologia quando disponível) são apresentados diretamente; valores ausentes surgem como \texttt{---} ou \texttt{N/D}. Elementos não presentes no protocolo ADS-B — como atitude vertical estimada a partir da razão de subida/descida, indicadores de motor (N1/EGT), piloto automático, combustível ou hidráulica — são estimados graficamente para completar a visualização, mantendo visíveis os indicadores \texttt{SIM}, \texttt{ATT · EST} e \texttt{N/D}. Em ecrãs móveis (\texttt{cockpit-view-mobile}), a consola adapta-se em grelha compacta sem extravasar a largura do ecrã.
 
 \section{Aplicação Móvel Android (Fase 3)}
 
